@@ -7,6 +7,7 @@ import authRoutes from "./modules/auth/auth.routes.js";
 import sellerApplicationAdminRoutes from "./modules/sellerApplications/sellerApplications.admin.routes.js";
 import adminDashboardRoutes from "./modules/admin/admin.dashboard.routes.js";
 import userManagementAdminRoutes from "./modules/userManagement/userManagement.admin.routes.js";
+import sellerDashboardRoutes from "./modules/seller/seller.dashboard.routes.js";
 
 const app = express();
 
@@ -41,5 +42,7 @@ app.use("/api/admin/dashboard", adminDashboardRoutes);
 app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
 
 app.use("/api/admin/users", userManagementAdminRoutes);
+
+app.use("/api/seller/dashboard", sellerDashboardRoutes);
 
 export default app;
