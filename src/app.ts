@@ -6,12 +6,12 @@ import morgan from "morgan";
 import authRoutes from "./modules/auth/auth.routes.js";
 import sellerApplicationAdminRoutes from "./modules/sellerApplications/sellerApplications.admin.routes.js";
 import adminDashboardRoutes from "./modules/admin/admin.dashboard.routes.js";
+import adminListingsRoutes from "./modules/admin/admin.listings.routes.js";
 import userManagementAdminRoutes from "./modules/userManagement/userManagement.admin.routes.js";
 import sellerDashboardRoutes from "./modules/seller/seller.dashboard.routes.js";
 import adminCategoriesRoutes from "./modules/categories/admin.categories.routes.js";
 import publicCategoriesRoutes from "./modules/categories/public.categories.routes.js";
 import sellerListingsRoutes from "./modules/seller/seller.listings.routes.js";
-
 
 const app = express();
 
@@ -45,14 +45,22 @@ app.use("/api/admin/dashboard", adminDashboardRoutes);
 // Admin seller application routes
 app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
 
+// Admin user management routes
 app.use("/api/admin/users", userManagementAdminRoutes);
 
+// Admin listing management routes
+app.use("/api/admin/listings", adminListingsRoutes);
+
+// Seller dashboard routes
 app.use("/api/seller/dashboard", sellerDashboardRoutes);
 
+// Admin category routes
 app.use("/api/admin/categories", adminCategoriesRoutes);
 
+// Public category routes
 app.use("/api/categories", publicCategoriesRoutes);
 
+// Seller listing routes
 app.use("/api/seller/listings", sellerListingsRoutes);
 
 export default app;
