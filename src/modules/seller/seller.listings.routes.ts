@@ -7,11 +7,22 @@ import {
 
 import { uploadMultipleImages } from "../../middleware/upload.middleware.js";
 
-import { createSellerListingController } from "./seller.listings.controller.js";
+import {
+  createSellerListingController,
+  getSellerListingsController,
+} from "./seller.listings.controller.js";
 
 const router = Router();
 
-// All listing routes require approved seller authentication.
+// Get logged-in seller's listings
+router.get(
+  "/",
+  requireAuth,
+  authorizeRoles("SELLER"),
+  getSellerListingsController,
+);
+
+// Create a new listing
 router.post(
   "/",
   requireAuth,

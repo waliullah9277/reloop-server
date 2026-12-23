@@ -141,3 +141,61 @@ export async function createSellerListing(
     })),
   };
 }
+
+export async function getSellerListings(
+  sellerId: string,
+  page = 1,
+  limit = 10,
+) {
+  const db = getDB();
+
+  const safePage = Math.max(1, page);
+  const safeLimit = Math.min(50, Math.max(1, limit));
+  const skip = (safePage - 1) * safeLimit;
+
+  const query = { sellerId };
+
+  const [listings, total] = await Promise.all([
+    db
+      .collection(COLLECTIONS.LISTINGS)
+      .find(query)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(safeLimit)
+      .toArray(),
+
+    db.collection(COLLECTIONS.LISTINGS).countDocuments(query),
+  ]);
+
+  const safeListings = listings.map((listing) => ({
+    id: listing._id.toString(),
+    title: listing.title,
+    description: listing.description,
+    categoryId: listing.categoryId,
+    categoryName: listing.categoryName,
+    price: listing.price,
+    currency: listing.currency || "BDT",
+    condition: listing.condition,
+    location: listing.location,
+    images: (listing.images || []).map((image: any) => ({
+      id: image.id,
+      url: image.url,
+      displayUrl: image.displayUrl,
+    })),
+    status: listing.status,
+    rejectionReason: listing.rejectionReason || "",
+    views: listing.views || 0,
+    createdAt: listing.createdAt,
+    updatedAt: listing.updatedAt,
+  }));
+
+  return {
+    listings: safeListings,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages: Math.ceil(total / safeLimit),
+    },
+  };
+}
