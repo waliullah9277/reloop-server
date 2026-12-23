@@ -199,3 +199,184 @@ export async function getSellerListings(
     },
   };
 }
+
+export type UpdateSellerListingInput = {
+  title: string;
+  description: string;
+  categoryId: string;
+  price: number;
+  condition: ListingCondition;
+  location: string;
+  keepImageIds: string[];
+  imageBuffers?: Buffer[];
+};
+
+export async function updateSellerListing(
+  sellerId: string,
+  listingId: string,
+  input: UpdateSellerListingInput,
+) {
+  if (!ObjectId.isValid(listingId)) {
+    throw new Error("Invalid listing ID");
+  }
+
+  const title = input.title.trim();
+  const description = input.description.trim();
+  const location = input.location.trim();
+
+  if (!title || !description || !location) {
+    throw new Error("All required fields must be provided");
+  }
+
+  if (!ObjectId.isValid(input.categoryId)) {
+    throw new Error("Invalid category");
+  }
+
+  if (!Number.isFinite(input.price) || input.price <= 0) {
+    throw new Error("Price must be greater than zero");
+  }
+
+  const allowedConditions: ListingCondition[] = [
+    "NEW",
+    "LIKE_NEW",
+    "GOOD",
+    "FAIR",
+  ];
+
+  if (!allowedConditions.includes(input.condition)) {
+    throw new Error("Invalid product condition");
+  }
+
+  const db = getDB();
+
+  const listingsCollection = db.collection(COLLECTIONS.LISTINGS);
+
+  const existingListing = await listingsCollection.findOne({
+    _id: new ObjectId(listingId),
+    sellerId,
+  });
+
+  if (!existingListing) {
+    throw new Error("Listing not found or unauthorized");
+  }
+
+  if (existingListing.status === "SOLD") {
+    throw new Error("Sold listings cannot be edited");
+  }
+
+  const category = await db.collection(COLLECTIONS.CATEGORIES).findOne({
+    _id: new ObjectId(input.categoryId),
+    isActive: true,
+  });
+
+  if (!category) {
+    throw new Error("Selected category is not available");
+  }
+
+  const oldImages = existingListing.images || [];
+
+  const keepImageIds = input.keepImageIds || [];
+
+  // Verify every requested old image belongs to this listing.
+  const keptImages = oldImages.filter((image: { id: string }) =>
+    keepImageIds.includes(image.id),
+  );
+
+  const newImageBuffers = input.imageBuffers || [];
+
+  if (keptImages.length + newImageBuffers.length < 1) {
+    throw new Error("At least one product image is required");
+  }
+
+  if (keptImages.length + newImageBuffers.length > 5) {
+    throw new Error("You can upload a maximum of 5 images");
+  }
+
+  const uploadedImages = [];
+
+  for (let i = 0; i < newImageBuffers.length; i++) {
+    const optimizedBuffer = await optimizeImage(newImageBuffers[i], {
+      width: 1200,
+      height: 1200,
+      quality: 78,
+    });
+
+    const uploadedImage = await uploadImageToImgBB(
+      optimizedBuffer,
+      `reloop-${Date.now()}-${i}.webp`,
+    );
+
+    uploadedImages.push({
+      id: uploadedImage.id,
+      url: uploadedImage.url,
+      displayUrl: uploadedImage.displayUrl,
+      deleteUrl: uploadedImage.deleteUrl,
+    });
+  }
+
+  const finalImages = [...keptImages, ...uploadedImages];
+
+  const now = new Date();
+
+  await listingsCollection.updateOne(
+    {
+      _id: new ObjectId(listingId),
+      sellerId,
+    },
+    {
+      $set: {
+        title,
+        description,
+        categoryId: input.categoryId,
+        categoryName: category.name,
+        price: input.price,
+        condition: input.condition,
+        location,
+        images: finalImages,
+        status: "PENDING",
+        rejectionReason: "",
+        updatedAt: now,
+      },
+    },
+  );
+
+  return {
+    id: listingId,
+    title,
+    description,
+    categoryId: input.categoryId,
+    categoryName: category.name,
+    price: input.price,
+    currency: existingListing.currency || "BDT",
+    condition: input.condition,
+    location,
+    images: finalImages.map((image) => ({
+      id: image.id,
+      url: image.url,
+      displayUrl: image.displayUrl,
+    })),
+    status: "PENDING",
+    rejectionReason: "",
+    views: existingListing.views || 0,
+    updatedAt: now,
+  };
+}
+
+export async function deleteSellerListing(sellerId: string, listingId: string) {
+  if (!ObjectId.isValid(listingId)) {
+    throw new Error("Invalid listing ID");
+  }
+
+  const db = getDB();
+
+  const result = await db.collection(COLLECTIONS.LISTINGS).deleteOne({
+    _id: new ObjectId(listingId),
+    sellerId,
+  });
+
+  if (result.deletedCount === 0) {
+    throw new Error("Listing not found or unauthorized");
+  }
+
+  return true;
+}

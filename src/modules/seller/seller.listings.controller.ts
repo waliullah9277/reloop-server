@@ -2,6 +2,8 @@ import type { Request, Response } from "express";
 import {
   createSellerListing,
   getSellerListings,
+  updateSellerListing,
+  deleteSellerListing,
 } from "./seller.listings.service.js";
 
 export async function createSellerListingController(
@@ -153,6 +155,125 @@ export async function getSellerListingsController(req: Request, res: Response) {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch seller listings",
+    });
+  }
+}
+
+export async function updateSellerListingController(
+  req: Request,
+  res: Response,
+) {
+  try {
+    if (!req.authUser) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized",
+      });
+    }
+
+    if (req.authUser.sellerStatus !== "APPROVED") {
+      return res.status(403).json({
+        success: false,
+        message: "Your seller account is not approved",
+      });
+    }
+
+    const files = (req.files as Express.Multer.File[]) || [];
+
+    let keepImageIds: string[];
+
+    try {
+      const parsed = JSON.parse(req.body.keepImageIds || "[]");
+
+      if (
+        !Array.isArray(parsed) ||
+        !parsed.every((id: unknown) => typeof id === "string")
+      ) {
+        throw new Error("Invalid image selection");
+      }
+
+      keepImageIds = parsed;
+    } catch {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid image selection",
+      });
+    }
+
+    const updatedListing = await updateSellerListing(
+      req.authUser.id,
+      String(req.params.id),
+      {
+        title: String(req.body.title || ""),
+        description: String(req.body.description || ""),
+        categoryId: String(req.body.categoryId || ""),
+        price: Number(req.body.price),
+        condition: req.body.condition,
+        location: String(req.body.location || ""),
+        keepImageIds,
+        imageBuffers: files.map((file) => file.buffer),
+      },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Listing updated successfully",
+      data: updatedListing,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to update listing";
+
+    const statusCode = message.includes("not found") ? 404 : 400;
+
+    return res.status(statusCode).json({
+      success: false,
+      message,
+    });
+  }
+}
+
+export async function deleteSellerListingController(
+  req: Request,
+  res: Response,
+) {
+  try {
+    if (!req.authUser) {
+      return res.status(401).json({
+        success: false,
+        message: "Unauthorized access",
+      });
+    }
+
+    if (req.authUser.sellerStatus !== "APPROVED") {
+      return res.status(403).json({
+        success: false,
+        message: "Your seller account is not approved",
+      });
+    }
+
+    await deleteSellerListing(req.authUser.id, String(req.params.id));
+
+    return res.status(200).json({
+      success: true,
+      message: "Listing deleted successfully",
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to delete listing";
+
+    if (message === "Invalid listing ID" || message.includes("not found")) {
+      return res.status(404).json({
+        success: false,
+        message,
+      });
+    }
+
+    console.error("Delete seller listing error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to delete listing",
     });
   }
 }

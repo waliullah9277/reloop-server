@@ -10,25 +10,20 @@ import { uploadMultipleImages } from "../../middleware/upload.middleware.js";
 import {
   createSellerListingController,
   getSellerListingsController,
+  updateSellerListingController,
+  deleteSellerListingController,
 } from "./seller.listings.controller.js";
 
 const router = Router();
 
-// Get logged-in seller's listings
-router.get(
-  "/",
-  requireAuth,
-  authorizeRoles("SELLER"),
-  getSellerListingsController,
-);
+router.use(requireAuth, authorizeRoles("SELLER"));
 
-// Create a new listing
-router.post(
-  "/",
-  requireAuth,
-  authorizeRoles("SELLER"),
-  uploadMultipleImages,
-  createSellerListingController,
-);
+router.get("/", getSellerListingsController);
+
+router.post("/", uploadMultipleImages, createSellerListingController);
+
+router.patch("/:id", uploadMultipleImages, updateSellerListingController);
+
+router.delete("/:id", deleteSellerListingController);
 
 export default router;
