@@ -6,6 +6,7 @@ import morgan from "morgan";
 import authRoutes from "./modules/auth/auth.routes.js";
 import sellerApplicationAdminRoutes from "./modules/sellerApplications/sellerApplications.admin.routes.js";
 import adminDashboardRoutes from "./modules/admin/admin.dashboard.routes.js";
+import userManagementAdminRoutes from "./modules/userManagement/userManagement.admin.routes.js";
 
 const app = express();
 
@@ -38,5 +39,7 @@ app.use("/api/admin/dashboard", adminDashboardRoutes);
 
 // Admin seller application routes
 app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
+
+app.use("/api/admin/users", userManagementAdminRoutes);
 
 export default app;

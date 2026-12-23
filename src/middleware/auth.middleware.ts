@@ -1,5 +1,9 @@
 import type { Request, Response, NextFunction } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { ObjectId } from "mongodb";
+
+import { getDB } from "../config/db.js";
+import { COLLECTIONS } from "../config/collections.js";
 
 const jwksUrl = process.env.AUTH_JWKS_URL;
 const issuer = process.env.AUTH_ISSUER;
@@ -76,26 +80,63 @@ export async function requireAuth(
       });
     }
 
+    const userId = payload.sub;
+
+    const userIdConditions: Record<string, unknown>[] = [
+      { id: userId },
+      { _id: userId },
+    ];
+
+    if (ObjectId.isValid(userId)) {
+      userIdConditions.push({
+        _id: new ObjectId(userId),
+      });
+    }
+
+    const db = getDB();
+
+    const currentUser = await db.collection(COLLECTIONS.USERS).findOne({
+      $or: userIdConditions,
+    });
+
+    if (!currentUser) {
+      return res.status(401).json({
+        success: false,
+        message: "User account not found",
+      });
+    }
+
+    if (currentUser.isBanned === true) {
+      return res.status(403).json({
+        success: false,
+        code: "ACCOUNT_BANNED",
+        message:
+          "Your account has been blocked by the ReLoop administration team.",
+      });
+    }
+
     let sellerStatus: SellerStatus = "NOT_APPLICABLE";
 
     if (role === "SELLER") {
       sellerStatus =
-        payload.sellerStatus === "APPROVED"
+        currentUser.sellerStatus === "APPROVED"
           ? "APPROVED"
-          : payload.sellerStatus === "REJECTED"
+          : currentUser.sellerStatus === "REJECTED"
             ? "REJECTED"
             : "PENDING";
     }
 
     req.authUser = {
-      id: payload.sub,
+      id: userId,
       email: typeof payload.email === "string" ? payload.email : undefined,
       role,
       sellerStatus,
     };
 
-    next();
-  } catch {
+    return next();
+  } catch (error) {
+    console.error("Authentication middleware error:", error);
+
     return res.status(401).json({
       success: false,
       message: "Invalid or expired authentication token",
@@ -119,6 +160,6 @@ export function authorizeRoles(...allowedRoles: UserRole[]) {
       });
     }
 
-    next();
+    return next();
   };
 }
