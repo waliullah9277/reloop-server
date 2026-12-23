@@ -2,6 +2,8 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
+
+import authRoutes from "./modules/auth/auth.routes.js";
 import sellerApplicationAdminRoutes from "./modules/sellerApplications/sellerApplications.admin.routes.js";
 
 const app = express();
@@ -18,6 +20,7 @@ app.use(
 app.use(express.json());
 app.use(morgan("dev"));
 
+// API health check
 app.get("/api/health", (_req, res) => {
   res.status(200).json({
     success: true,
@@ -26,6 +29,10 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+// Authentication routes
+app.use("/api", authRoutes);
+
+// Admin seller application routes
 app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
 
 export default app;
