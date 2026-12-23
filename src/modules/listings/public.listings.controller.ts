@@ -1,0 +1,49 @@
+import type { Request, Response } from "express";
+
+import { getPublicListings } from "./public.listings.service.js";
+
+export async function getPublicListingsController(req: Request, res: Response) {
+  try {
+    const result = await getPublicListings({
+      page: req.query.page,
+      limit: req.query.limit,
+      search: req.query.search,
+      categoryId: req.query.categoryId,
+      condition: req.query.condition,
+      minPrice: req.query.minPrice,
+      maxPrice: req.query.maxPrice,
+      sort: req.query.sort,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Public listings fetched successfully",
+      data: result,
+    });
+  } catch (error) {
+    console.error("Get public listings error:", error);
+
+    const message =
+      error instanceof Error ? error.message : "Failed to fetch listings";
+
+    const badRequestMessages = [
+      "Invalid category ID",
+      "Invalid product condition",
+      "Invalid minimum price",
+      "Invalid maximum price",
+      "Minimum price cannot exceed maximum price",
+    ];
+
+    if (badRequestMessages.includes(message)) {
+      return res.status(400).json({
+        success: false,
+        message,
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch public listings",
+    });
+  }
+}

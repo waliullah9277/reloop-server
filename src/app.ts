@@ -12,6 +12,7 @@ import sellerDashboardRoutes from "./modules/seller/seller.dashboard.routes.js";
 import adminCategoriesRoutes from "./modules/categories/admin.categories.routes.js";
 import publicCategoriesRoutes from "./modules/categories/public.categories.routes.js";
 import sellerListingsRoutes from "./modules/seller/seller.listings.routes.js";
+import publicListingsRoutes from "./modules/listings/public.listings.routes.js";
 
 const app = express();
 
@@ -62,5 +63,8 @@ app.use("/api/categories", publicCategoriesRoutes);
 
 // Seller listing routes
 app.use("/api/seller/listings", sellerListingsRoutes);
+
+// Public marketplace listings
+app.use("/api/listings", publicListingsRoutes);
 
 export default app;
