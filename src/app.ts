@@ -5,6 +5,7 @@ import morgan from "morgan";
 
 import authRoutes from "./modules/auth/auth.routes.js";
 import sellerApplicationAdminRoutes from "./modules/sellerApplications/sellerApplications.admin.routes.js";
+import adminDashboardRoutes from "./modules/admin/admin.dashboard.routes.js";
 
 const app = express();
 
@@ -31,6 +32,9 @@ app.get("/api/health", (_req, res) => {
 
 // Authentication routes
 app.use("/api", authRoutes);
+
+// Admin dashboard routes
+app.use("/api/admin/dashboard", adminDashboardRoutes);
 
 // Admin seller application routes
 app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
