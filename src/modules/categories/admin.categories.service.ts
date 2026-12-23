@@ -108,7 +108,7 @@ export async function createCategory(input: CategoryInput) {
   };
 }
 
-// GET ALL CATEGORIES
+// GET ALL CATEGORIES (ADMIN)
 export async function getCategories(params: {
   page?: unknown;
   limit?: unknown;
@@ -169,6 +169,35 @@ export async function getCategories(params: {
       hasPreviousPage: page > 1,
     },
   };
+}
+
+// GET ACTIVE CATEGORIES (PUBLIC HOME PAGE)
+export async function getActiveCategories() {
+  const db = getDB();
+  const categories = db.collection(COLLECTIONS.CATEGORIES);
+
+  const result = await categories
+    .find({ isActive: true })
+    .project({
+      name: 1,
+      slug: 1,
+      description: 1,
+      imageUrl: 1,
+      isActive: 1,
+      createdAt: 1,
+    })
+    .sort({ createdAt: -1 })
+    .toArray();
+
+  return result.map((category) => ({
+    id: category._id.toString(),
+    name: category.name,
+    slug: category.slug,
+    description: category.description || "",
+    imageUrl: category.imageUrl || "",
+    isActive: category.isActive,
+    createdAt: category.createdAt,
+  }));
 }
 
 // GET SINGLE CATEGORY
