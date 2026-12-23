@@ -4,6 +4,8 @@ import {
   createOrder,
   getMyOrders,
   getOrderById,
+  getSellerOrders,
+  updateSellerOrderStatus,
   OrderServiceError,
 } from "./orders.service.js";
 
@@ -22,6 +24,16 @@ function handleOrderError(error: unknown, res: Response, fallback: string) {
     message: fallback,
   });
 }
+
+function getOrderId(req: Request) {
+  return Array.isArray(req.params.orderId)
+    ? req.params.orderId[0]
+    : req.params.orderId;
+}
+
+/* -------------------------------------------------------
+   BUYER: CREATE ORDER
+------------------------------------------------------- */
 
 export async function createOrderController(req: Request, res: Response) {
   try {
@@ -43,6 +55,10 @@ export async function createOrderController(req: Request, res: Response) {
     return handleOrderError(error, res, "Failed to place order");
   }
 }
+
+/* -------------------------------------------------------
+   BUYER: GET MY ORDERS
+------------------------------------------------------- */
 
 export async function getMyOrdersController(req: Request, res: Response) {
   try {
@@ -69,6 +85,10 @@ export async function getMyOrdersController(req: Request, res: Response) {
   }
 }
 
+/* -------------------------------------------------------
+   BUYER / SELLER / ADMIN: GET ORDER DETAILS
+------------------------------------------------------- */
+
 export async function getOrderByIdController(req: Request, res: Response) {
   try {
     if (!req.authUser) {
@@ -78,12 +98,8 @@ export async function getOrderByIdController(req: Request, res: Response) {
       });
     }
 
-    const orderId = Array.isArray(req.params.orderId)
-      ? req.params.orderId[0]
-      : req.params.orderId;
-
     const order = await getOrderById(
-      orderId,
+      getOrderId(req),
       req.authUser.id,
       req.authUser.role,
     );
@@ -95,5 +111,67 @@ export async function getOrderByIdController(req: Request, res: Response) {
     });
   } catch (error) {
     return handleOrderError(error, res, "Failed to fetch order details");
+  }
+}
+
+/* -------------------------------------------------------
+   SELLER: GET MY ORDERS
+------------------------------------------------------- */
+
+export async function getSellerOrdersController(req: Request, res: Response) {
+  try {
+    if (!req.authUser) {
+      return res.status(401).json({
+        success: false,
+        message: "Please login to view seller orders",
+      });
+    }
+
+    const result = await getSellerOrders(
+      req.authUser.id,
+      req.query.page,
+      req.query.limit,
+      req.query.status,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Seller orders fetched successfully",
+      data: result,
+    });
+  } catch (error) {
+    return handleOrderError(error, res, "Failed to fetch seller orders");
+  }
+}
+
+/* -------------------------------------------------------
+   SELLER: UPDATE ORDER STATUS
+------------------------------------------------------- */
+
+export async function updateSellerOrderStatusController(
+  req: Request,
+  res: Response,
+) {
+  try {
+    if (!req.authUser) {
+      return res.status(401).json({
+        success: false,
+        message: "Please login to update this order",
+      });
+    }
+
+    const order = await updateSellerOrderStatus(
+      req.authUser.id,
+      getOrderId(req),
+      req.body?.status,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Order status updated successfully",
+      data: order,
+    });
+  } catch (error) {
+    return handleOrderError(error, res, "Failed to update order status");
   }
 }

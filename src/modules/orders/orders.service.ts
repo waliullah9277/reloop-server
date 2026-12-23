@@ -27,6 +27,24 @@ type CreateOrderInput = {
   deliveryInfo: DeliveryInfo;
 };
 
+export type SellerOrderStatus =
+  | "PLACED"
+  | "CONFIRMED"
+  | "SHIPPED"
+  | "DELIVERED"
+  | "CANCELLED";
+
+const SELLER_STATUS_TRANSITIONS: Record<
+  SellerOrderStatus,
+  SellerOrderStatus[]
+> = {
+  PLACED: ["CONFIRMED", "CANCELLED"],
+  CONFIRMED: ["SHIPPED", "CANCELLED"],
+  SHIPPED: ["DELIVERED"],
+  DELIVERED: [],
+  CANCELLED: [],
+};
+
 function getUserQuery(userId: string): Filter<Document> {
   const alternatives: Filter<Document>[] = [{ id: userId }];
 
@@ -74,6 +92,37 @@ function validateDeliveryInfo(info: DeliveryInfo) {
       .slice(0, 500),
   };
 }
+
+function mapOrder(order: any) {
+  return {
+    ...order,
+    id: order._id.toString(),
+    _id: undefined,
+  };
+}
+
+function getPagination(pageValue: unknown, limitValue: unknown) {
+  const requestedPage = Number(pageValue) || 1;
+  const requestedLimit = Number(limitValue) || 10;
+
+  const page =
+    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+
+  const limit =
+    Number.isInteger(requestedLimit) && requestedLimit > 0
+      ? Math.min(requestedLimit, 50)
+      : 10;
+
+  return {
+    page,
+    limit,
+    skip: (page - 1) * limit,
+  };
+}
+
+/* -------------------------------------------------------
+   BUYER: CREATE ORDER
+------------------------------------------------------- */
 
 export async function createOrder(buyerId: string, input: CreateOrderInput) {
   const db = getDB();
@@ -152,7 +201,7 @@ export async function createOrder(buyerId: string, input: CreateOrderInput) {
 
   const now = new Date();
 
-  // Atomically reserve the product to prevent duplicate orders.
+  // Reserve the listing to prevent duplicate orders.
   const reservation = await listingsCollection.updateOne(
     {
       _id: listingId,
@@ -220,6 +269,7 @@ export async function createOrder(buyerId: string, input: CreateOrderInput) {
       ...order,
     };
   } catch (error) {
+    // Release reservation if order creation fails.
     await listingsCollection.updateOne(
       {
         _id: listingId,
@@ -237,23 +287,17 @@ export async function createOrder(buyerId: string, input: CreateOrderInput) {
   }
 }
 
+/* -------------------------------------------------------
+   BUYER: GET MY ORDERS
+------------------------------------------------------- */
+
 export async function getMyOrders(
   buyerId: string,
   pageValue: unknown = 1,
   limitValue: unknown = 10,
 ) {
   const db = getDB();
-
-  const requestedPage = Number(pageValue) || 1;
-  const requestedLimit = Number(limitValue) || 10;
-
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
-
-  const limit =
-    Number.isInteger(requestedLimit) && requestedLimit > 0
-      ? Math.min(requestedLimit, 50)
-      : 10;
+  const { page, limit, skip } = getPagination(pageValue, limitValue);
 
   const query = { buyerId };
 
@@ -262,7 +306,7 @@ export async function getMyOrders(
       .collection(COLLECTIONS.ORDERS)
       .find(query)
       .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
+      .skip(skip)
       .limit(limit)
       .toArray(),
 
@@ -270,11 +314,7 @@ export async function getMyOrders(
   ]);
 
   return {
-    orders: orders.map((order) => ({
-      ...order,
-      id: order._id.toString(),
-      _id: undefined,
-    })),
+    orders: orders.map(mapOrder),
     pagination: {
       page,
       limit,
@@ -283,6 +323,10 @@ export async function getMyOrders(
     },
   };
 }
+
+/* -------------------------------------------------------
+   BUYER / SELLER / ADMIN: GET ORDER DETAILS
+------------------------------------------------------- */
 
 export async function getOrderById(
   orderId: string | string[],
@@ -314,9 +358,186 @@ export async function getOrderById(
     );
   }
 
+  return mapOrder(order);
+}
+
+/* -------------------------------------------------------
+   SELLER: GET MY ORDERS
+------------------------------------------------------- */
+
+export async function getSellerOrders(
+  sellerId: string,
+  pageValue: unknown = 1,
+  limitValue: unknown = 10,
+  statusValue?: unknown,
+) {
+  const db = getDB();
+  const { page, limit, skip } = getPagination(pageValue, limitValue);
+
+  const query: Record<string, unknown> = { sellerId };
+
+  const status = String(statusValue || "")
+    .trim()
+    .toUpperCase();
+
+  const allowedStatuses: SellerOrderStatus[] = [
+    "PLACED",
+    "CONFIRMED",
+    "SHIPPED",
+    "DELIVERED",
+    "CANCELLED",
+  ];
+
+  if (status) {
+    if (!allowedStatuses.includes(status as SellerOrderStatus)) {
+      throw new OrderServiceError("Invalid order status");
+    }
+
+    query.status = status;
+  }
+
+  const ordersCollection = db.collection(COLLECTIONS.ORDERS);
+
+  const [orders, total] = await Promise.all([
+    ordersCollection
+      .find(query)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .toArray(),
+
+    ordersCollection.countDocuments(query),
+  ]);
+
   return {
-    ...order,
-    id: order._id.toString(),
-    _id: undefined,
+    orders: orders.map(mapOrder),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
   };
+}
+
+/* -------------------------------------------------------
+   SELLER: UPDATE ORDER STATUS
+------------------------------------------------------- */
+
+export async function updateSellerOrderStatus(
+  sellerId: string,
+  orderId: string,
+  nextStatusValue: unknown,
+) {
+  if (!ObjectId.isValid(orderId)) {
+    throw new OrderServiceError("Invalid order ID");
+  }
+
+  const nextStatus = String(nextStatusValue || "")
+    .trim()
+    .toUpperCase() as SellerOrderStatus;
+
+  const allowedStatuses: SellerOrderStatus[] = [
+    "PLACED",
+    "CONFIRMED",
+    "SHIPPED",
+    "DELIVERED",
+    "CANCELLED",
+  ];
+
+  if (!allowedStatuses.includes(nextStatus)) {
+    throw new OrderServiceError("Invalid order status");
+  }
+
+  const db = getDB();
+  const ordersCollection = db.collection(COLLECTIONS.ORDERS);
+  const listingsCollection = db.collection(COLLECTIONS.LISTINGS);
+
+  // The seller can only find an order that belongs to them.
+  const order = await ordersCollection.findOne({
+    _id: new ObjectId(orderId),
+    sellerId,
+  });
+
+  if (!order) {
+    throw new OrderServiceError("Order not found", 404);
+  }
+
+  const currentStatus = String(order.status) as SellerOrderStatus;
+  const allowedNextStatuses = SELLER_STATUS_TRANSITIONS[currentStatus] || [];
+
+  if (!allowedNextStatuses.includes(nextStatus)) {
+    throw new OrderServiceError(
+      `Cannot change order status from ${currentStatus} to ${nextStatus}`,
+      409,
+    );
+  }
+
+  const now = new Date();
+
+  // Conditional update prevents simultaneous conflicting status changes.
+  const updateResult = await ordersCollection.updateOne(
+    {
+      _id: new ObjectId(orderId),
+      sellerId,
+      status: currentStatus,
+    },
+    {
+      $set: {
+        status: nextStatus,
+        updatedAt: now,
+      },
+    },
+  );
+
+  if (updateResult.matchedCount === 0) {
+    throw new OrderServiceError(
+      "This order was updated by another request. Please refresh and try again.",
+      409,
+    );
+  }
+
+  // Keep the listing reserved until the order is delivered or cancelled.
+  if (nextStatus === "CANCELLED") {
+    await listingsCollection.updateOne(
+      {
+        _id: new ObjectId(String(order.listingId)),
+        sellerId,
+        availability: "RESERVED",
+      },
+      {
+        $set: {
+          availability: "AVAILABLE",
+          updatedAt: now,
+        },
+      },
+    );
+  }
+
+  if (nextStatus === "DELIVERED") {
+    await listingsCollection.updateOne(
+      {
+        _id: new ObjectId(String(order.listingId)),
+        sellerId,
+        availability: "RESERVED",
+      },
+      {
+        $set: {
+          availability: "SOLD",
+          updatedAt: now,
+        },
+      },
+    );
+  }
+
+  const updatedOrder = await ordersCollection.findOne({
+    _id: new ObjectId(orderId),
+    sellerId,
+  });
+
+  if (!updatedOrder) {
+    throw new OrderServiceError("Updated order could not be found", 404);
+  }
+
+  return mapOrder(updatedOrder);
 }
