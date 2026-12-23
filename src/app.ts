@@ -2,13 +2,12 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
+import sellerApplicationAdminRoutes from "./modules/sellerApplications/sellerApplications.admin.routes.js";
 
 const app = express();
 
-// Security middleware
 app.use(helmet());
 
-// CORS configuration
 app.use(
   cors({
     origin: process.env.CLIENT_URL || "http://localhost:3000",
@@ -16,10 +15,7 @@ app.use(
   }),
 );
 
-// Body parser
 app.use(express.json());
-
-// HTTP request logger
 app.use(morgan("dev"));
 
 app.get("/api/health", (_req, res) => {
@@ -29,5 +25,7 @@ app.get("/api/health", (_req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
 
 export default app;

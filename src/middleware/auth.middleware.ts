@@ -11,10 +11,19 @@ if (!jwksUrl || !issuer || !audience) {
 
 const JWKS = createRemoteJWKSet(new URL(jwksUrl));
 
+export type UserRole = "USER" | "SELLER" | "ADMIN";
+
+export type SellerStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "REJECTED"
+  | "NOT_APPLICABLE";
+
 export interface AuthUser {
   id: string;
   email?: string;
-  role: "USER" | "SELLER" | "ADMIN";
+  role: UserRole;
+  sellerStatus: SellerStatus;
 }
 
 declare global {
@@ -40,7 +49,7 @@ export async function requireAuth(
       });
     }
 
-    const token = authHeader.split(" ")[1];
+    const token = authHeader.slice(7).trim();
 
     if (!token) {
       return res.status(401).json({
@@ -67,10 +76,22 @@ export async function requireAuth(
       });
     }
 
+    let sellerStatus: SellerStatus = "NOT_APPLICABLE";
+
+    if (role === "SELLER") {
+      sellerStatus =
+        payload.sellerStatus === "APPROVED"
+          ? "APPROVED"
+          : payload.sellerStatus === "REJECTED"
+            ? "REJECTED"
+            : "PENDING";
+    }
+
     req.authUser = {
       id: payload.sub,
       email: typeof payload.email === "string" ? payload.email : undefined,
       role,
+      sellerStatus,
     };
 
     next();
@@ -82,7 +103,7 @@ export async function requireAuth(
   }
 }
 
-export function authorizeRoles(...allowedRoles: AuthUser["role"][]) {
+export function authorizeRoles(...allowedRoles: UserRole[]) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.authUser) {
       return res.status(401).json({
