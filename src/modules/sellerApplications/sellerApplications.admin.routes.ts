@@ -267,7 +267,9 @@ router.patch(
   authorizeRoles("ADMIN"),
   async (req: Request, res: Response) => {
     try {
-      const { userId } = req.params;
+      const userIdParam = req.params.userId;
+
+      const userId = Array.isArray(userIdParam) ? userIdParam[0] : userIdParam;
 
       const status = String(req.body.status || "").toUpperCase();
 
