@@ -1,10 +1,16 @@
 import { Router } from "express";
 
-import { getPublicListingsController } from "./public.listings.controller.js";
+import {
+  getPublicListingsController,
+  getPublicListingByIdController,
+} from "./public.listings.controller.js";
 
 const router = Router();
 
-// Public route - no authentication required.
+// Public marketplace listings
 router.get("/", getPublicListingsController);
+
+// Public product details
+router.get("/:id", getPublicListingByIdController);
 
 export default router;

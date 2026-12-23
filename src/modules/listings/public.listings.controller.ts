@@ -1,6 +1,9 @@
 import type { Request, Response } from "express";
 
-import { getPublicListings } from "./public.listings.service.js";
+import {
+  getPublicListingById,
+  getPublicListings,
+} from "./public.listings.service.js";
 
 export async function getPublicListingsController(req: Request, res: Response) {
   try {
@@ -44,6 +47,45 @@ export async function getPublicListingsController(req: Request, res: Response) {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch public listings",
+    });
+  }
+}
+
+export async function getPublicListingByIdController(
+  req: Request,
+  res: Response,
+) {
+  try {
+    const result = await getPublicListingById(req.params.id);
+
+    return res.status(200).json({
+      success: true,
+      message: "Product details fetched successfully",
+      data: result,
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to fetch product";
+
+    if (message === "Invalid listing ID") {
+      return res.status(400).json({
+        success: false,
+        message,
+      });
+    }
+
+    if (message === "Listing not found") {
+      return res.status(404).json({
+        success: false,
+        message,
+      });
+    }
+
+    console.error("Get public listing details error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch product details",
     });
   }
 }

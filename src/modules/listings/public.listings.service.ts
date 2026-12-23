@@ -1,4 +1,4 @@
-import { ObjectId } from "mongodb";
+import { ObjectId, type Sort } from "mongodb";
 
 import { getDB } from "../../config/db.js";
 import { COLLECTIONS } from "../../config/collections.js";
@@ -9,8 +9,6 @@ const MAX_LIMIT = 48;
 const ALLOWED_CONDITIONS = ["NEW", "LIKE_NEW", "GOOD", "FAIR"] as const;
 
 export type PublicListingCondition = (typeof ALLOWED_CONDITIONS)[number];
-
-export type PublicListingSort = "NEWEST" | "PRICE_LOW" | "PRICE_HIGH";
 
 export type GetPublicListingsParams = {
   page?: unknown;
@@ -46,20 +44,69 @@ function getPagination(pageValue: unknown, limitValue: unknown) {
   };
 }
 
-function getSort(sortValue: unknown) {
+function getSort(sortValue: unknown): Sort {
   const sort = String(sortValue || "NEWEST").toUpperCase();
 
   switch (sort) {
     case "PRICE_LOW":
-      return { price: 1 as const, createdAt: -1 as const };
+      return { price: 1, createdAt: -1 };
 
     case "PRICE_HIGH":
-      return { price: -1 as const, createdAt: -1 as const };
+      return { price: -1, createdAt: -1 };
 
     case "NEWEST":
     default:
-      return { createdAt: -1 as const };
+      return { createdAt: -1 };
   }
+}
+
+async function getPublicSeller(sellerId: string) {
+  const db = getDB();
+
+  const sellerQuery: Record<string, any> = {
+    role: "SELLER",
+    sellerStatus: "APPROVED",
+    isBanned: { $ne: true },
+    $or: [{ id: sellerId }],
+  };
+
+  if (ObjectId.isValid(sellerId)) {
+    sellerQuery.$or.push({ _id: new ObjectId(sellerId) });
+  }
+
+  const seller = await db.collection(COLLECTIONS.USERS).findOne(sellerQuery);
+
+  if (!seller) return null;
+
+  return {
+    id: String(seller.id || seller._id.toString()),
+    name: seller.name || "ReLoop Seller",
+    businessName: seller.businessName || "",
+    profileImage: seller.profileImage || "",
+  };
+}
+
+function mapPublicListing(listing: any, seller: any) {
+  return {
+    id: listing._id.toString(),
+    title: listing.title,
+    description: listing.description,
+    categoryId: listing.categoryId,
+    categoryName: listing.categoryName,
+    price: listing.price,
+    currency: listing.currency || "BDT",
+    condition: listing.condition,
+    location: listing.location,
+    images: (listing.images || []).map((image: any) => ({
+      id: image.id,
+      url: image.url,
+      displayUrl: image.displayUrl || image.url,
+    })),
+    seller,
+    views: listing.views || 0,
+    createdAt: listing.createdAt,
+    updatedAt: listing.updatedAt,
+  };
 }
 
 export async function getPublicListings(params: GetPublicListingsParams) {
@@ -67,15 +114,9 @@ export async function getPublicListings(params: GetPublicListingsParams) {
 
   const listingsCollection = db.collection(COLLECTIONS.LISTINGS);
   const categoriesCollection = db.collection(COLLECTIONS.CATEGORIES);
-  const usersCollection = db.collection(COLLECTIONS.USERS);
 
   const { page, limit, skip } = getPagination(params.page, params.limit);
 
-  const query: Record<string, any> = {
-    status: "APPROVED",
-  };
-
-  // Only show listings belonging to active categories.
   const activeCategories = await categoriesCollection
     .find({ isActive: true })
     .project({ _id: 1 })
@@ -88,18 +129,16 @@ export async function getPublicListings(params: GetPublicListingsParams) {
   if (activeCategoryIds.length === 0) {
     return {
       listings: [],
-      pagination: {
-        page,
-        limit,
-        total: 0,
-        totalPages: 0,
-      },
+      pagination: { page, limit, total: 0, totalPages: 0 },
     };
   }
 
-  query.categoryId = { $in: activeCategoryIds };
+  const query: Record<string, any> = {
+    status: "APPROVED",
+    availability: { $nin: ["RESERVED", "SOLD"] },
+    categoryId: { $in: activeCategoryIds },
+  };
 
-  // Search by product title, description, category or location.
   const search = typeof params.search === "string" ? params.search.trim() : "";
 
   if (search) {
@@ -116,7 +155,6 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     ];
   }
 
-  // Category filter.
   const categoryId =
     typeof params.categoryId === "string" ? params.categoryId.trim() : "";
 
@@ -128,19 +166,13 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     if (!activeCategoryIds.includes(categoryId)) {
       return {
         listings: [],
-        pagination: {
-          page,
-          limit,
-          total: 0,
-          totalPages: 0,
-        },
+        pagination: { page, limit, total: 0, totalPages: 0 },
       };
     }
 
     query.categoryId = categoryId;
   }
 
-  // Condition filter.
   const condition =
     typeof params.condition === "string"
       ? params.condition.toUpperCase()
@@ -154,7 +186,6 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     query.condition = condition;
   }
 
-  // Price filters.
   const minPrice =
     params.minPrice !== undefined && params.minPrice !== ""
       ? Number(params.minPrice)
@@ -180,97 +211,40 @@ export async function getPublicListings(params: GetPublicListingsParams) {
   if (minPrice !== undefined || maxPrice !== undefined) {
     query.price = {};
 
-    if (minPrice !== undefined) {
-      query.price.$gte = minPrice;
-    }
-
-    if (maxPrice !== undefined) {
-      query.price.$lte = maxPrice;
-    }
+    if (minPrice !== undefined) query.price.$gte = minPrice;
+    if (maxPrice !== undefined) query.price.$lte = maxPrice;
   }
-
-  const sort = getSort(params.sort);
 
   const [total, result] = await Promise.all([
     listingsCollection.countDocuments(query),
-
-    listingsCollection.find(query).sort(sort).skip(skip).limit(limit).toArray(),
+    listingsCollection
+      .find(query)
+      .sort(getSort(params.sort))
+      .skip(skip)
+      .limit(limit)
+      .toArray(),
   ]);
 
-  // Collect seller IDs for public seller information.
   const sellerIds = [
     ...new Set(
       result.map((listing) => String(listing.sellerId || "")).filter(Boolean),
     ),
   ];
 
-  const sellerObjectIds = sellerIds
-    .filter((id) => ObjectId.isValid(id))
-    .map((id) => new ObjectId(id));
-
-  let sellers: any[] = [];
-
-  if (sellerIds.length > 0) {
-    sellers = await usersCollection
-      .find({
-        $or: [
-          { id: { $in: sellerIds } },
-          ...(sellerObjectIds.length > 0
-            ? [{ _id: { $in: sellerObjectIds } }]
-            : []),
-        ],
-        role: "SELLER",
-        sellerStatus: "APPROVED",
-        isBanned: { $ne: true },
-      })
-      .project({
-        id: 1,
-        name: 1,
-        businessName: 1,
-        profileImage: 1,
-      })
-      .toArray();
-  }
-
-  const sellerMap = new Map<string, any>();
-
-  sellers.forEach((seller) => {
-    const sellerData = {
-      id: seller.id || seller._id.toString(),
-      name: seller.name || "ReLoop Seller",
-      businessName: seller.businessName || "",
-      profileImage: seller.profileImage || "",
-    };
-
-    sellerMap.set(String(seller.id || ""), sellerData);
-    sellerMap.set(seller._id.toString(), sellerData);
-  });
-
-  const listings = result.map((listing) => ({
-    id: listing._id.toString(),
-    title: listing.title,
-    description: listing.description,
-    categoryId: listing.categoryId,
-    categoryName: listing.categoryName,
-    price: listing.price,
-    currency: listing.currency || "BDT",
-    condition: listing.condition,
-    location: listing.location,
-    images: (listing.images || []).map((image: any) => ({
-      id: image.id,
-      url: image.url,
-      displayUrl: image.displayUrl || image.url,
+  const sellers = await Promise.all(
+    sellerIds.map(async (sellerId) => ({
+      sellerId,
+      seller: await getPublicSeller(sellerId),
     })),
-    seller: sellerMap.get(String(listing.sellerId)) || {
-      id: String(listing.sellerId || ""),
-      name: "ReLoop Seller",
-      businessName: "",
-      profileImage: "",
-    },
-    views: listing.views || 0,
-    createdAt: listing.createdAt,
-    updatedAt: listing.updatedAt,
-  }));
+  );
+
+  const sellerMap = new Map(
+    sellers.map(({ sellerId, seller }) => [sellerId, seller]),
+  );
+
+  const listings = result.map((listing) =>
+    mapPublicListing(listing, sellerMap.get(String(listing.sellerId)) || null),
+  );
 
   return {
     listings,
@@ -281,4 +255,39 @@ export async function getPublicListings(params: GetPublicListingsParams) {
       totalPages: Math.ceil(total / limit),
     },
   };
+}
+
+export async function getPublicListingById(listingId: string | string[]) {
+  const db = getDB();
+
+  if (typeof listingId !== "string" || !ObjectId.isValid(listingId)) {
+    throw new Error("Invalid listing ID");
+  }
+
+  const listing = await db.collection(COLLECTIONS.LISTINGS).findOne({
+    _id: new ObjectId(listingId),
+    status: "APPROVED",
+    availability: { $nin: ["RESERVED", "SOLD"] },
+  });
+
+  if (!listing) {
+    throw new Error("Listing not found");
+  }
+
+  if (!ObjectId.isValid(String(listing.categoryId))) {
+    throw new Error("Listing not found");
+  }
+
+  const category = await db.collection(COLLECTIONS.CATEGORIES).findOne({
+    _id: new ObjectId(String(listing.categoryId)),
+    isActive: true,
+  });
+
+  if (!category) {
+    throw new Error("Listing not found");
+  }
+
+  const seller = await getPublicSeller(String(listing.sellerId));
+
+  return mapPublicListing(listing, seller);
 }
