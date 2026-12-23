@@ -10,6 +10,8 @@ import userManagementAdminRoutes from "./modules/userManagement/userManagement.a
 import sellerDashboardRoutes from "./modules/seller/seller.dashboard.routes.js";
 import adminCategoriesRoutes from "./modules/categories/admin.categories.routes.js";
 import publicCategoriesRoutes from "./modules/categories/public.categories.routes.js";
+import sellerListingsRoutes from "./modules/seller/seller.listings.routes.js";
+
 
 const app = express();
 
@@ -50,5 +52,7 @@ app.use("/api/seller/dashboard", sellerDashboardRoutes);
 app.use("/api/admin/categories", adminCategoriesRoutes);
 
 app.use("/api/categories", publicCategoriesRoutes);
+
+app.use("/api/seller/listings", sellerListingsRoutes);
 
 export default app;

@@ -24,8 +24,12 @@ const upload = multer({
   fileFilter,
   limits: {
     fileSize: 10 * 1024 * 1024,
-    files: 1,
+    files: 5,
   },
 });
 
+// Existing single image upload (Admin Category)
 export const uploadSingleImage = upload.single("image");
+
+// Multiple image upload (Seller Listing)
+export const uploadMultipleImages = upload.array("images", 5);
