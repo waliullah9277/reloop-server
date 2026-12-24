@@ -5,6 +5,10 @@ import {
   getPublicListings,
 } from "./public.listings.service.js";
 
+/* -------------------------------------------------------
+   GET PUBLIC LISTINGS
+------------------------------------------------------- */
+
 export async function getPublicListingsController(req: Request, res: Response) {
   try {
     const result = await getPublicListings({
@@ -15,6 +19,7 @@ export async function getPublicListingsController(req: Request, res: Response) {
       condition: req.query.condition,
       minPrice: req.query.minPrice,
       maxPrice: req.query.maxPrice,
+      location: req.query.location,
       sort: req.query.sort,
     });
 
@@ -35,6 +40,7 @@ export async function getPublicListingsController(req: Request, res: Response) {
       "Invalid minimum price",
       "Invalid maximum price",
       "Minimum price cannot exceed maximum price",
+      "Location filter cannot exceed 100 characters",
     ];
 
     if (badRequestMessages.includes(message)) {
@@ -50,6 +56,10 @@ export async function getPublicListingsController(req: Request, res: Response) {
     });
   }
 }
+
+/* -------------------------------------------------------
+   GET PUBLIC LISTING DETAILS
+------------------------------------------------------- */
 
 export async function getPublicListingByIdController(
   req: Request,

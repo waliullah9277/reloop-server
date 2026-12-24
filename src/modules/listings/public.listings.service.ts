@@ -19,6 +19,7 @@ export type GetPublicListingsParams = {
   condition?: unknown;
   minPrice?: unknown;
   maxPrice?: unknown;
+  location?: unknown;
   sort?: unknown;
 };
 
@@ -45,6 +46,10 @@ function getPagination(pageValue: unknown, limitValue: unknown) {
   };
 }
 
+/* -------------------------------------------------------
+   SORTING
+------------------------------------------------------- */
+
 function getSort(sortValue: unknown): Sort {
   const sort = String(sortValue || "NEWEST").toUpperCase();
 
@@ -55,11 +60,18 @@ function getSort(sortValue: unknown): Sort {
     case "PRICE_HIGH":
       return { price: -1, createdAt: -1 };
 
+    case "POPULAR":
+      return { views: -1, createdAt: -1 };
+
     case "NEWEST":
     default:
       return { createdAt: -1 };
   }
 }
+
+/* -------------------------------------------------------
+   PUBLIC SELLER INFORMATION
+------------------------------------------------------- */
 
 async function getPublicSeller(sellerId: string) {
   const db = getDB();
@@ -87,6 +99,10 @@ async function getPublicSeller(sellerId: string) {
   };
 }
 
+/* -------------------------------------------------------
+   MAP PUBLIC LISTING
+------------------------------------------------------- */
+
 function mapPublicListing(listing: any, seller: any) {
   return {
     id: listing._id.toString(),
@@ -111,6 +127,10 @@ function mapPublicListing(listing: any, seller: any) {
   };
 }
 
+/* -------------------------------------------------------
+   GET PUBLIC LISTINGS
+------------------------------------------------------- */
+
 export async function getPublicListings(params: GetPublicListingsParams) {
   // Release expired unpaid reservations before querying public listings.
   await cleanupExpiredListingReservations();
@@ -122,6 +142,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
 
   const { page, limit, skip } = getPagination(params.page, params.limit);
 
+  // Only active categories are visible publicly.
   const activeCategories = await categoriesCollection
     .find({ isActive: true })
     .project({ _id: 1 })
@@ -134,7 +155,12 @@ export async function getPublicListings(params: GetPublicListingsParams) {
   if (activeCategoryIds.length === 0) {
     return {
       listings: [],
-      pagination: { page, limit, total: 0, totalPages: 0 },
+      pagination: {
+        page,
+        limit,
+        total: 0,
+        totalPages: 0,
+      },
     };
   }
 
@@ -142,11 +168,15 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     status: "APPROVED",
 
     // SOLD products remain visible.
-    // RESERVED products remain hidden from the public marketplace.
+    // RESERVED products remain hidden publicly.
     availability: { $ne: "RESERVED" },
 
     categoryId: { $in: activeCategoryIds },
   };
+
+  // ==========================================
+  // SEARCH BY TITLE, DESCRIPTION AND LOCATION
+  // ==========================================
 
   const search = typeof params.search === "string" ? params.search.trim() : "";
 
@@ -164,6 +194,10 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     ];
   }
 
+  // ==========================================
+  // CATEGORY FILTER
+  // ==========================================
+
   const categoryId =
     typeof params.categoryId === "string" ? params.categoryId.trim() : "";
 
@@ -175,12 +209,21 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     if (!activeCategoryIds.includes(categoryId)) {
       return {
         listings: [],
-        pagination: { page, limit, total: 0, totalPages: 0 },
+        pagination: {
+          page,
+          limit,
+          total: 0,
+          totalPages: 0,
+        },
       };
     }
 
     query.categoryId = categoryId;
   }
+
+  // ==========================================
+  // CONDITION FILTER
+  // ==========================================
 
   const condition =
     typeof params.condition === "string"
@@ -194,6 +237,10 @@ export async function getPublicListings(params: GetPublicListingsParams) {
 
     query.condition = condition;
   }
+
+  // ==========================================
+  // MINIMUM AND MAXIMUM PRICE
+  // ==========================================
 
   const minPrice =
     params.minPrice !== undefined && params.minPrice !== ""
@@ -220,12 +267,42 @@ export async function getPublicListings(params: GetPublicListingsParams) {
   if (minPrice !== undefined || maxPrice !== undefined) {
     query.price = {};
 
-    if (minPrice !== undefined) query.price.$gte = minPrice;
-    if (maxPrice !== undefined) query.price.$lte = maxPrice;
+    if (minPrice !== undefined) {
+      query.price.$gte = minPrice;
+    }
+
+    if (maxPrice !== undefined) {
+      query.price.$lte = maxPrice;
+    }
   }
+
+  // ==========================================
+  // DEDICATED LOCATION FILTER
+  // ==========================================
+
+  const location =
+    typeof params.location === "string" ? params.location.trim() : "";
+
+  if (location) {
+    if (location.length > 100) {
+      throw new Error("Location filter cannot exceed 100 characters");
+    }
+
+    query.location = {
+      $regex: escapeRegex(location),
+      $options: "i",
+    };
+  }
+
+  // ==========================================
+  // DATABASE QUERY
+  // Search, filters, sorting and pagination
+  // are all processed by MongoDB.
+  // ==========================================
 
   const [total, result] = await Promise.all([
     listingsCollection.countDocuments(query),
+
     listingsCollection
       .find(query)
       .sort(getSort(params.sort))
@@ -233,6 +310,10 @@ export async function getPublicListings(params: GetPublicListingsParams) {
       .limit(limit)
       .toArray(),
   ]);
+
+  // ==========================================
+  // PUBLIC SELLER INFORMATION
+  // ==========================================
 
   const sellerIds = [
     ...new Set(
@@ -266,8 +347,11 @@ export async function getPublicListings(params: GetPublicListingsParams) {
   };
 }
 
+/* -------------------------------------------------------
+   GET SINGLE PUBLIC LISTING
+------------------------------------------------------- */
+
 export async function getPublicListingById(listingId: string | string[]) {
-  // Run the same cleanup before fetching a single listing.
   await cleanupExpiredListingReservations();
 
   const db = getDB();
