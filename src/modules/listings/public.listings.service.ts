@@ -21,6 +21,7 @@ export type GetPublicListingsParams = {
   maxPrice?: unknown;
   location?: unknown;
   sort?: unknown;
+  featured?: unknown;
 };
 
 function escapeRegex(value: string) {
@@ -67,6 +68,22 @@ function getSort(sortValue: unknown): Sort {
     default:
       return { createdAt: -1 };
   }
+}
+
+/* -------------------------------------------------------
+   FEATURED LISTING SORTING
+------------------------------------------------------- */
+
+function isFeaturedRequest(value: unknown): boolean {
+  return value === true || String(value).toLowerCase() === "true";
+}
+
+function getFeaturedSort(): Sort {
+  return {
+    isFeatured: -1,
+    views: -1,
+    createdAt: -1,
+  };
 }
 
 /* -------------------------------------------------------
@@ -117,6 +134,9 @@ function mapPublicListing(listing: any, seller: any) {
     condition: listing.condition,
     availability: listing.availability || "AVAILABLE",
     location: listing.location,
+
+    // Featured information
+    isFeatured: listing.isFeatured === true,
 
     images: (listing.images || []).map((image: any) => ({
       id: image.id,
@@ -289,6 +309,12 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     };
   }
 
+  /* Featured sorting */
+
+  const featured = isFeaturedRequest(params.featured);
+
+  const sortOptions = featured ? getFeaturedSort() : getSort(params.sort);
+
   /* Database query */
 
   const [total, result] = await Promise.all([
@@ -296,7 +322,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
 
     listingsCollection
       .find(query)
-      .sort(getSort(params.sort))
+      .sort(sortOptions)
       .skip(skip)
       .limit(limit)
       .toArray(),

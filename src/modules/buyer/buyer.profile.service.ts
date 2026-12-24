@@ -31,11 +31,9 @@ export interface UpdateBuyerProfileInput {
   profileImageFile?: Express.Multer.File;
 }
 
-/* -------------------------------------------------------
-   BUYER QUERY
-
-   Only the authenticated buyer account is queried.
-------------------------------------------------------- */
+/* -----------------------------------------------------
+   FIND BUYER
+----------------------------------------------------- */
 
 async function findBuyer(buyerId: string) {
   const db = getDB();
@@ -67,9 +65,9 @@ async function findBuyer(buyerId: string) {
   };
 }
 
-/* -------------------------------------------------------
+/* -----------------------------------------------------
    DATE SERIALIZATION
-------------------------------------------------------- */
+----------------------------------------------------- */
 
 function serializeDate(value: unknown): string | null {
   if (value instanceof Date) {
@@ -83,9 +81,9 @@ function serializeDate(value: unknown): string | null {
   return null;
 }
 
-/* -------------------------------------------------------
+/* -----------------------------------------------------
    GET BUYER PROFILE
-------------------------------------------------------- */
+----------------------------------------------------- */
 
 export async function getBuyerProfile(buyerId: string) {
   const { buyer } = await findBuyer(buyerId);
@@ -96,16 +94,19 @@ export async function getBuyerProfile(buyerId: string) {
     email: String(buyer.email || ""),
     phone: String(buyer.phone || ""),
     address: String(buyer.address || ""),
-    profileImage: String(buyer.profileImage || ""),
+
+    // Support both profileImage and Better Auth image.
+    profileImage: String(buyer.profileImage || buyer.image || ""),
+
     role: "USER",
     createdAt: serializeDate(buyer.createdAt),
     updatedAt: serializeDate(buyer.updatedAt),
   };
 }
 
-/* -------------------------------------------------------
+/* -----------------------------------------------------
    UPDATE BUYER PROFILE
-------------------------------------------------------- */
+----------------------------------------------------- */
 
 export async function updateBuyerProfile(
   buyerId: string,
@@ -131,7 +132,7 @@ export async function updateBuyerProfile(
 
   const { db, buyer } = await findBuyer(buyerId);
 
-  let profileImageUrl = String(buyer.profileImage || "");
+  let profileImageUrl = String(buyer.profileImage || buyer.image || "");
 
   /* -----------------------------------------------------
      PROFILE IMAGE VALIDATION AND UPLOAD
@@ -166,6 +167,10 @@ export async function updateBuyerProfile(
 
   /* -----------------------------------------------------
      SAVE PROFILE
+
+     Keep both fields synchronized:
+     profileImage = ReLoop custom field
+     image        = Better Auth standard field
   ----------------------------------------------------- */
 
   const now = new Date();
@@ -178,6 +183,7 @@ export async function updateBuyerProfile(
         phone,
         address,
         profileImage: profileImageUrl,
+        image: profileImageUrl,
         updatedAt: now,
       },
     },

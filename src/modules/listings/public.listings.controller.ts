@@ -21,6 +21,9 @@ export async function getPublicListingsController(req: Request, res: Response) {
       maxPrice: req.query.maxPrice,
       location: req.query.location,
       sort: req.query.sort,
+
+      // Homepage featured listings
+      featured: req.query.featured,
     });
 
     return res.status(200).json({

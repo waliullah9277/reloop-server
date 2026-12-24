@@ -6,6 +6,14 @@ import { uploadImageToImgBB } from "../../config/imgbb.js";
 import { optimizeImage } from "../../utils/image-optimizer.js";
 
 const MAX_NID_SIZE = 5 * 1024 * 1024;
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/avif",
+]);
 
 const ALLOWED_NID_TYPES = new Set([
   "image/jpeg",
@@ -36,9 +44,6 @@ export interface UpdateSellerProfileInput {
 
 /* -------------------------------------------------------
    SELLER QUERY
-
-   MongoDB Document infers _id as ObjectId.
-   Use a flexible condition array for string/ObjectId IDs.
 ------------------------------------------------------- */
 
 function getSellerQuery(sellerId: string): Filter<Document> {
@@ -57,6 +62,10 @@ function getSellerQuery(sellerId: string): Filter<Document> {
   } as Filter<Document>;
 }
 
+/* -------------------------------------------------------
+   APPLICATION USER IDENTIFIERS
+------------------------------------------------------- */
+
 function getApplicationUserIds(user: Document, sellerId: string) {
   const identifiers: (string | ObjectId)[] = [sellerId];
 
@@ -72,6 +81,10 @@ function getApplicationUserIds(user: Document, sellerId: string) {
     ...new Map(identifiers.map((value) => [value.toString(), value])).values(),
   ];
 }
+
+/* -------------------------------------------------------
+   DATE SERIALIZATION
+------------------------------------------------------- */
 
 function serializeDate(value: unknown): string | null {
   if (value instanceof Date) {
@@ -137,7 +150,8 @@ export async function getSellerProfile(sellerId: string) {
       application?.businessDescription || user.businessDescription || "",
     ),
 
-    profileImage: String(user.profileImage || ""),
+    // Support both profileImage and Better Auth image.
+    profileImage: String(user.profileImage || user.image || ""),
 
     role: "SELLER",
 
@@ -201,18 +215,26 @@ export async function updateSellerProfile(
     throw new SellerProfileError("Please upload your NID document");
   }
 
-  let profileImageUrl = String(user.profileImage || "");
+  let profileImageUrl = String(user.profileImage || user.image || "");
 
   /* -------------------------------------------------------
-     PROFILE IMAGE UPLOAD
+     PROFILE IMAGE VALIDATION AND UPLOAD
   ------------------------------------------------------- */
 
   if (input.profileImageFile) {
-    if (!input.profileImageFile.mimetype.startsWith("image/")) {
-      throw new SellerProfileError("Please upload a valid profile image");
+    const file = input.profileImageFile;
+
+    if (!ALLOWED_IMAGE_TYPES.has(file.mimetype)) {
+      throw new SellerProfileError(
+        "Profile image must be JPEG, PNG, WebP or AVIF",
+      );
     }
 
-    const optimizedImage = await optimizeImage(input.profileImageFile.buffer, {
+    if (file.size > MAX_IMAGE_SIZE) {
+      throw new SellerProfileError("Profile image cannot exceed 5 MB");
+    }
+
+    const optimizedImage = await optimizeImage(file.buffer, {
       width: 600,
       height: 600,
       quality: 80,
@@ -220,7 +242,7 @@ export async function updateSellerProfile(
 
     const uploadedImage = await uploadImageToImgBB(
       optimizedImage,
-      `reloop-profile-${sellerId}-${Date.now()}.webp`,
+      `reloop-seller-profile-${sellerId}-${Date.now()}.webp`,
     );
 
     profileImageUrl = uploadedImage.displayUrl || uploadedImage.url;
@@ -279,6 +301,7 @@ export async function updateSellerProfile(
     applicationUpdate.nidDocument = nidDocumentData;
   }
 
+  // Keep Better Auth image and ReLoop profileImage synchronized.
   await usersCollection.updateOne(
     { _id: user._id },
     {
@@ -288,6 +311,7 @@ export async function updateSellerProfile(
         businessName,
         businessDescription,
         profileImage: profileImageUrl,
+        image: profileImageUrl,
         updatedAt: now,
       },
     },

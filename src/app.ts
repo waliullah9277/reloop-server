@@ -41,6 +41,8 @@ import notificationsRoutes from "./modules/notifications/notifications.routes.js
 
 import { stripeWebhookController } from "./modules/payments/payments.controller.js";
 
+import adminProfileRoutes from "./modules/admin/admin.profile.routes.js";
+
 const app = express();
 
 app.use(helmet());
@@ -95,6 +97,7 @@ app.use("/api/admin/orders", adminOrdersRoutes);
 app.use("/api/admin/reviews", adminReviewsRoutes);
 app.use("/api/admin/reports", adminReportsRoutes);
 app.use("/api/admin/categories", adminCategoriesRoutes);
+app.use("/api/admin/profile", adminProfileRoutes);
 
 // ==========================================
 // BUYER ROUTES
