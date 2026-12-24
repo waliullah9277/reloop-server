@@ -3,6 +3,7 @@ import { ObjectId } from "mongodb";
 
 import { getDB } from "../../config/db.js";
 import { COLLECTIONS } from "../../config/collections.js";
+
 import {
   requireAuth,
   authorizeRoles,
@@ -13,6 +14,10 @@ const router = Router();
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 
+/* -------------------------------------------------------
+   HELPERS
+------------------------------------------------------- */
+
 function buildUserIdQuery(userId: string) {
   const conditions: Record<string, unknown>[] = [
     { id: userId },
@@ -20,13 +25,18 @@ function buildUserIdQuery(userId: string) {
   ];
 
   if (ObjectId.isValid(userId)) {
-    conditions.push({ _id: new ObjectId(userId) });
+    conditions.push({
+      _id: new ObjectId(userId),
+    });
   }
 
   return { $or: conditions };
 }
 
-// GET all users with server-side pagination
+/* -------------------------------------------------------
+   GET ALL USERS WITH SERVER-SIDE PAGINATION
+------------------------------------------------------- */
+
 router.get(
   "/",
   requireAuth,
@@ -34,6 +44,7 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const db = getDB();
+
       const usersCollection = db.collection(COLLECTIONS.USERS);
 
       const requestedPage = Number.parseInt(String(req.query.page || "1"), 10);
@@ -75,15 +86,28 @@ router.get(
       }
 
       if (search) {
+        const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
         query.$or = [
-          { name: { $regex: search, $options: "i" } },
-          { email: { $regex: search, $options: "i" } },
+          {
+            name: {
+              $regex: escapedSearch,
+              $options: "i",
+            },
+          },
+          {
+            email: {
+              $regex: escapedSearch,
+              $options: "i",
+            },
+          },
         ];
       }
 
       const totalUsers = await usersCollection.countDocuments(query);
 
       const totalPages = Math.ceil(totalUsers / limit);
+
       const skip = (page - 1) * limit;
 
       const users = await usersCollection
@@ -101,7 +125,9 @@ router.get(
             updatedAt: 1,
           },
         })
-        .sort({ createdAt: -1 })
+        .sort({
+          createdAt: -1,
+        })
         .skip(skip)
         .limit(limit)
         .toArray();
@@ -110,7 +136,7 @@ router.get(
         id: user.id || user._id?.toString(),
         name: user.name || "Unknown User",
         email: user.email || "",
-        role: user.role || "USER",
+        role: String(user.role || "USER").toUpperCase(),
         accountType: user.accountType || "BUYER",
         sellerStatus: user.sellerStatus || "NOT_APPLICABLE",
         isBanned: user.isBanned === true,
@@ -142,7 +168,10 @@ router.get(
   },
 );
 
-// PATCH block/unblock a user
+/* -------------------------------------------------------
+   PATCH BLOCK / UNBLOCK A USER
+------------------------------------------------------- */
+
 router.patch(
   "/:userId/ban",
   requireAuth,
@@ -152,6 +181,7 @@ router.patch(
       const userIdParam = req.params.userId;
 
       const userId = Array.isArray(userIdParam) ? userIdParam[0] : userIdParam;
+
       const { isBanned } = req.body;
 
       if (!userId) {
@@ -169,6 +199,7 @@ router.patch(
       }
 
       const db = getDB();
+
       const users = db.collection(COLLECTIONS.USERS);
 
       const user = await users.findOne(buildUserIdQuery(userId));
@@ -180,7 +211,7 @@ router.patch(
         });
       }
 
-      if (user.role === "ADMIN") {
+      if (String(user.role).toUpperCase() === "ADMIN") {
         return res.status(403).json({
           success: false,
           message: "Admin accounts cannot be blocked",
@@ -190,7 +221,9 @@ router.patch(
       const now = new Date();
 
       await users.updateOne(
-        { _id: user._id },
+        {
+          _id: user._id,
+        },
         {
           $set: {
             isBanned,
@@ -216,6 +249,142 @@ router.patch(
       return res.status(500).json({
         success: false,
         message: "Failed to update user account status",
+      });
+    }
+  },
+);
+
+/* -------------------------------------------------------
+   ADMIN PROMOTES AN EXISTING BUYER TO SELLER
+
+   The promotion is an explicit Admin approval.
+   Therefore sellerStatus becomes APPROVED immediately.
+------------------------------------------------------- */
+
+router.patch(
+  "/:userId/promote-to-seller",
+  requireAuth,
+  authorizeRoles("ADMIN"),
+  async (req: Request, res: Response) => {
+    try {
+      const userIdParam = req.params.userId;
+
+      const userId = Array.isArray(userIdParam) ? userIdParam[0] : userIdParam;
+
+      if (!userId) {
+        return res.status(400).json({
+          success: false,
+          message: "User ID is required",
+        });
+      }
+
+      if (!req.authUser) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required",
+        });
+      }
+
+      const db = getDB();
+
+      const usersCollection = db.collection(COLLECTIONS.USERS);
+
+      const user = await usersCollection.findOne(buildUserIdQuery(userId));
+
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: "User not found",
+        });
+      }
+
+      const currentRole = String(user.role || "USER").toUpperCase();
+
+      if (currentRole === "ADMIN") {
+        return res.status(403).json({
+          success: false,
+          message: "Admin accounts cannot be promoted to seller",
+        });
+      }
+
+      if (currentRole === "SELLER") {
+        return res.status(409).json({
+          success: false,
+          message: "This account is already registered as a seller",
+        });
+      }
+
+      if (user.isBanned === true) {
+        return res.status(403).json({
+          success: false,
+          message: "Blocked accounts cannot be promoted to seller",
+        });
+      }
+
+      if (currentRole !== "USER") {
+        return res.status(400).json({
+          success: false,
+          message: "Only buyer accounts can be promoted to seller",
+        });
+      }
+
+      const now = new Date();
+
+      const businessName =
+        typeof user.businessName === "string" && user.businessName.trim()
+          ? user.businessName.trim()
+          : String(user.name || "ReLoop Seller").trim();
+
+      const updateResult = await usersCollection.updateOne(
+        {
+          _id: user._id,
+          role: user.role,
+          isBanned: { $ne: true },
+        },
+        {
+          $set: {
+            role: "SELLER",
+            accountType: "SELLER",
+            sellerStatus: "APPROVED",
+
+            businessName,
+
+            sellerApprovedAt: now,
+            sellerApprovedBy: req.authUser.id,
+
+            sellerPromotedAt: now,
+            sellerPromotedBy: req.authUser.id,
+
+            updatedAt: now,
+          },
+        },
+      );
+
+      if (updateResult.modifiedCount === 0) {
+        return res.status(409).json({
+          success: false,
+          message: "User account was already updated. Refresh and try again.",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: "Buyer promoted to seller successfully",
+        data: {
+          userId,
+          role: "SELLER",
+          accountType: "SELLER",
+          sellerStatus: "APPROVED",
+          businessName,
+          promotedAt: now,
+        },
+      });
+    } catch (error) {
+      console.error("Promote buyer to seller error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to promote buyer to seller",
       });
     }
   },
