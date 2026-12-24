@@ -4,30 +4,69 @@ import { COLLECTIONS } from "../../config/collections.js";
 export async function getSellerDashboardStats(sellerId: string) {
   const db = getDB();
 
+  const listingsCollection = db.collection(COLLECTIONS.LISTINGS);
+  const ordersCollection = db.collection(COLLECTIONS.ORDERS);
+
   const [
     totalListings,
     activeListings,
     pendingListings,
     soldListings,
     totalOrders,
+    revenueResult,
+    pendingShipments,
   ] = await Promise.all([
-    db.collection(COLLECTIONS.LISTINGS).countDocuments({
+    // All seller listings.
+    listingsCollection.countDocuments({
       sellerId,
     }),
-    db.collection(COLLECTIONS.LISTINGS).countDocuments({
+
+    // Approved and currently available listings only.
+    listingsCollection.countDocuments({
       sellerId,
       status: "APPROVED",
+      availability: { $nin: ["RESERVED", "SOLD"] },
     }),
-    db.collection(COLLECTIONS.LISTINGS).countDocuments({
+
+    // Waiting for admin approval.
+    listingsCollection.countDocuments({
       sellerId,
       status: "PENDING",
     }),
-    db.collection(COLLECTIONS.LISTINGS).countDocuments({
+
+    // Sold listings.
+    listingsCollection.countDocuments({
       sellerId,
-      status: "SOLD",
+      $or: [{ availability: "SOLD" }, { status: "SOLD" }],
     }),
-    db.collection(COLLECTIONS.ORDERS).countDocuments({
+
+    ordersCollection.countDocuments({
       sellerId,
+    }),
+
+    // Calculate revenue from successfully paid orders.
+    ordersCollection
+      .aggregate([
+        {
+          $match: {
+            sellerId,
+            paymentStatus: "PAID",
+            status: { $ne: "CANCELLED" },
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            totalRevenue: { $sum: "$totalAmount" },
+          },
+        },
+      ])
+      .toArray(),
+
+    // Orders waiting to be shipped.
+    ordersCollection.countDocuments({
+      sellerId,
+      status: { $in: ["PLACED", "CONFIRMED"] },
     }),
   ]);
 
@@ -38,12 +77,15 @@ export async function getSellerDashboardStats(sellerId: string) {
       pending: pendingListings,
       sold: soldListings,
     },
+
     orders: {
       total: totalOrders,
-      revenue: 0,
-      pendingShipments: 0,
+      revenue: revenueResult[0]?.totalRevenue || 0,
+      pendingShipments,
     },
+
     recentOrders: [],
+
     generatedAt: new Date().toISOString(),
   };
 }

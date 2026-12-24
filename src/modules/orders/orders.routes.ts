@@ -1,7 +1,6 @@
 import { Router } from "express";
 
 import {
-  createOrderController,
   getMyOrdersController,
   getOrderByIdController,
   markOrderAsDeliveredController,
@@ -13,7 +12,6 @@ const router = Router();
 
 router.use(requireAuth);
 
-router.post("/", createOrderController);
 router.get("/my-orders", getMyOrdersController);
 
 // This route must be declared before /:orderId.

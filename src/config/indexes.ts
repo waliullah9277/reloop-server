@@ -35,9 +35,69 @@ export async function initializeIndexes() {
     ]);
 
   // Payments
-  await db
-    .collection(COLLECTIONS.PAYMENTS)
-    .createIndexes([{ key: { orderId: 1 }, unique: true }]);
+  const paymentsCollectionExists = await db
+    .listCollections({ name: COLLECTIONS.PAYMENTS }, { nameOnly: true })
+    .hasNext();
+
+  if (!paymentsCollectionExists) {
+    await db.createCollection(COLLECTIONS.PAYMENTS);
+  }
+
+  const paymentsCollection = db.collection(COLLECTIONS.PAYMENTS);
+  const paymentIndexes = await paymentsCollection.listIndexes().toArray();
+
+  // A pending payment attempt has no orderId yet. The old unique index
+  // treated every missing orderId as null and rejected the next attempt.
+  for (const index of paymentIndexes) {
+    const indexKey = index.key as Record<string, unknown>;
+
+    const oldOrderIdIndex =
+      index.name !== "_id_" &&
+      Object.keys(indexKey).length === 1 &&
+      indexKey.orderId === 1 &&
+      index.unique === true &&
+      !index.partialFilterExpression;
+
+    if (oldOrderIdIndex && index.name) {
+      await paymentsCollection.dropIndex(index.name);
+    }
+  }
+
+  // Only actual string orderIds must be unique.
+  await paymentsCollection.createIndex(
+    { orderId: 1 },
+    {
+      name: "orderId_unique_string",
+      unique: true,
+      partialFilterExpression: {
+        orderId: { $type: "string" },
+      },
+    },
+  );
+
+  // Prevent duplicate Stripe Checkout Sessions.
+  await paymentsCollection.createIndex(
+    { stripeCheckoutSessionId: 1 },
+    {
+      name: "stripe_checkout_session_unique",
+      unique: true,
+      partialFilterExpression: {
+        stripeCheckoutSessionId: { $type: "string" },
+      },
+    },
+  );
+
+  // Every completed payment must have a unique transaction ID.
+  await paymentsCollection.createIndex(
+    { transactionId: 1 },
+    {
+      name: "payment_transaction_unique",
+      unique: true,
+      partialFilterExpression: {
+        transactionId: { $type: "string" },
+      },
+    },
+  );
 
   // Reviews
   await db

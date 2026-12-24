@@ -294,7 +294,9 @@ export async function getMyOrders(
   const db = getDB();
   const { page, limit, skip } = getPagination(pageValue, limitValue);
 
-  const query = { buyerId };
+  // Only successfully paid orders are real orders.
+  // This also hides old PENDING_PAYMENT records.
+  const query = { buyerId, paymentStatus: "PAID" };
 
   const [orders, total] = await Promise.all([
     db
@@ -337,6 +339,7 @@ export async function markOrderAsDelivered(buyerId: string, orderId: string) {
   const order = await ordersCollection.findOne({
     _id: orderObjectId,
     buyerId,
+    paymentStatus: "PAID",
   });
 
   if (!order) {
@@ -420,7 +423,7 @@ export async function getOrderById(
     _id: new ObjectId(orderId),
   });
 
-  if (!order) {
+  if (!order || order.paymentStatus !== "PAID") {
     throw new OrderServiceError("Order not found", 404);
   }
 
@@ -451,7 +454,7 @@ export async function getSellerOrders(
   const db = getDB();
   const { page, limit, skip } = getPagination(pageValue, limitValue);
 
-  const query: Record<string, unknown> = { sellerId };
+  const query: Record<string, unknown> = { sellerId, paymentStatus: "PAID" };
 
   const status = String(statusValue || "")
     .trim()
@@ -535,6 +538,7 @@ export async function updateSellerOrderStatus(
   const order = await ordersCollection.findOne({
     _id: orderObjectId,
     sellerId,
+    paymentStatus: "PAID",
   });
 
   if (!order) {
@@ -557,6 +561,7 @@ export async function updateSellerOrderStatus(
     {
       _id: orderObjectId,
       sellerId,
+      paymentStatus: "PAID",
       status: currentStatus,
     },
     {

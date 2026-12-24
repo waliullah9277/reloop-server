@@ -206,7 +206,7 @@ export async function getSellerListings(
       url: image.url,
       displayUrl: image.displayUrl,
     })),
-    status: listing.status,
+    status: listing.availability === "SOLD" ? "SOLD" : listing.status,
     rejectionReason: listing.rejectionReason || "",
     views: listing.views || 0,
     createdAt: listing.createdAt,
@@ -277,7 +277,10 @@ export async function updateSellerListing(
     throw new Error("Listing not found or unauthorized");
   }
 
-  if (existingListing.status === "SOLD") {
+  if (
+    existingListing.status === "SOLD" ||
+    existingListing.availability === "SOLD"
+  ) {
     throw new Error("Sold listings cannot be edited");
   }
 

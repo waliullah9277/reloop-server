@@ -13,11 +13,16 @@ import adminCategoriesRoutes from "./modules/categories/admin.categories.routes.
 import publicCategoriesRoutes from "./modules/categories/public.categories.routes.js";
 import sellerListingsRoutes from "./modules/seller/seller.listings.routes.js";
 import publicListingsRoutes from "./modules/listings/public.listings.routes.js";
+
 import ordersRoutes from "./modules/orders/orders.routes.js";
 import sellerOrdersRoutes from "./modules/orders/seller.orders.routes.js";
+
 import reviewsRoutes from "./modules/reviews/reviews.routes.js";
 import sellerReviewsRoutes from "./modules/reviews/seller-reviews.routes.js";
 import listingReviewsRoutes from "./modules/reviews/listing-reviews.routes.js";
+
+import paymentsRoutes from "./modules/payments/payments.routes.js";
+import { stripeWebhookController } from "./modules/payments/payments.controller.js";
 
 const app = express();
 
@@ -30,7 +35,19 @@ app.use(
   }),
 );
 
+/**
+ * Stripe webhook must receive the raw request body.
+ * Do not move this below express.json().
+ */
+app.post(
+  "/api/payments/webhook",
+  express.raw({ type: "application/json" }),
+  stripeWebhookController,
+);
+
+// JSON parser for all other API routes.
 app.use(express.json());
+
 app.use(morgan("dev"));
 
 app.get("/api/health", (_req, res) => {
@@ -60,5 +77,7 @@ app.use("/api/listings", listingReviewsRoutes);
 app.use("/api/orders", ordersRoutes);
 app.use("/api/reviews", reviewsRoutes);
 app.use("/api/sellers", sellerReviewsRoutes);
+
+app.use("/api/payments", paymentsRoutes);
 
 export default app;

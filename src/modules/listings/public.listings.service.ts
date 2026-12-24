@@ -2,6 +2,7 @@ import { ObjectId, type Sort } from "mongodb";
 
 import { getDB } from "../../config/db.js";
 import { COLLECTIONS } from "../../config/collections.js";
+import { cleanupExpiredListingReservations } from "../payments/payments.service.js";
 
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 48;
@@ -111,6 +112,9 @@ function mapPublicListing(listing: any, seller: any) {
 }
 
 export async function getPublicListings(params: GetPublicListingsParams) {
+  // Release expired unpaid reservations before querying public listings.
+  await cleanupExpiredListingReservations();
+
   const db = getDB();
 
   const listingsCollection = db.collection(COLLECTIONS.LISTINGS);
@@ -263,6 +267,9 @@ export async function getPublicListings(params: GetPublicListingsParams) {
 }
 
 export async function getPublicListingById(listingId: string | string[]) {
+  // Run the same cleanup before fetching a single listing.
+  await cleanupExpiredListingReservations();
+
   const db = getDB();
 
   if (typeof listingId !== "string" || !ObjectId.isValid(listingId)) {
