@@ -5,21 +5,20 @@ import morgan from "morgan";
 
 import authRoutes from "./modules/auth/auth.routes.js";
 
-import sellerApplicationRoutes from "./modules/sellerApplications/sellerApplications.routes.js";
 import sellerApplicationAdminRoutes from "./modules/sellerApplications/sellerApplications.admin.routes.js";
+import sellerApplicationRoutes from "./modules/sellerApplications/sellerApplications.routes.js";
 
 import adminDashboardRoutes from "./modules/admin/admin.dashboard.routes.js";
 import adminListingsRoutes from "./modules/admin/admin.listings.routes.js";
-
+import adminOrdersRoutes from "./modules/admin/admin.orders.routes.js";
 import userManagementAdminRoutes from "./modules/userManagement/userManagement.admin.routes.js";
 
 import sellerDashboardRoutes from "./modules/seller/seller.dashboard.routes.js";
 import sellerProfileRoutes from "./modules/seller/seller.profile.routes.js";
-import sellerListingsRoutes from "./modules/seller/seller.listings.routes.js";
 
 import adminCategoriesRoutes from "./modules/categories/admin.categories.routes.js";
 import publicCategoriesRoutes from "./modules/categories/public.categories.routes.js";
-
+import sellerListingsRoutes from "./modules/seller/seller.listings.routes.js";
 import publicListingsRoutes from "./modules/listings/public.listings.routes.js";
 
 import ordersRoutes from "./modules/orders/orders.routes.js";
@@ -45,14 +44,19 @@ app.use(
   }),
 );
 
-// Stripe webhook must receive raw request body.
+/**
+ * Stripe webhook must receive the raw request body.
+ * Do not move this below express.json().
+ */
 app.post(
   "/api/payments/webhook",
   express.raw({ type: "application/json" }),
   stripeWebhookController,
 );
 
+// JSON parser for all other API routes.
 app.use(express.json());
+
 app.use(morgan("dev"));
 
 app.get("/api/health", (_req, res) => {
@@ -65,36 +69,54 @@ app.get("/api/health", (_req, res) => {
 
 app.use("/api", authRoutes);
 
-// Seller application
-app.use("/api/seller-applications", sellerApplicationRoutes);
-app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
+// ==========================================
+// ADMIN ROUTES
+// ==========================================
 
-// Admin
 app.use("/api/admin/dashboard", adminDashboardRoutes);
+app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
 app.use("/api/admin/users", userManagementAdminRoutes);
 app.use("/api/admin/listings", adminListingsRoutes);
+app.use("/api/admin/orders", adminOrdersRoutes);
 app.use("/api/admin/categories", adminCategoriesRoutes);
 
-// Seller
-app.use("/api/seller/dashboard", sellerDashboardRoutes);
+// ==========================================
+// BUYER TO SELLER APPLICATION
+// SELLER PROFILE
+// ==========================================
+
+app.use("/api/seller-applications", sellerApplicationRoutes);
 app.use("/api/seller/profile", sellerProfileRoutes);
+
+// ==========================================
+// SELLER ROUTES
+// ==========================================
+
+app.use("/api/seller/dashboard", sellerDashboardRoutes);
 app.use("/api/seller/listings", sellerListingsRoutes);
 app.use("/api/seller/orders", sellerOrdersRoutes);
 
-// Public
+// ==========================================
+// PUBLIC MARKETPLACE ROUTES
+// ==========================================
+
 app.use("/api/categories", publicCategoriesRoutes);
 app.use("/api/listings", publicListingsRoutes);
 app.use("/api/listings", listingReviewsRoutes);
 
-// Orders and reviews
+// ==========================================
+// BUYER ROUTES
+// ==========================================
+
 app.use("/api/orders", ordersRoutes);
 app.use("/api/reviews", reviewsRoutes);
 app.use("/api/sellers", sellerReviewsRoutes);
-
-// Wishlist
 app.use("/api/wishlist", wishlistRoutes);
 
-// Payments
+// ==========================================
+// STRIPE CHECKOUT ROUTES
+// ==========================================
+
 app.use("/api/payments", paymentsRoutes);
 
 export default app;
