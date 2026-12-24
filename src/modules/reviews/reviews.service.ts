@@ -24,16 +24,17 @@ function getUserQuery(userId: string): Filter<Document> {
 }
 
 function mapReview(review: any) {
+  const { _id, ...rest } = review;
+
   return {
-    ...review,
-    id: review._id.toString(),
-    _id: undefined,
+    ...rest,
+    id: _id.toString(),
   };
 }
 
 /**
  * One review per order.
- * MongoDB unique index protects against simultaneous duplicate requests.
+ * MongoDB unique index protects against duplicate requests.
  */
 async function ensureReviewIndex() {
   const db = getDB();
@@ -229,5 +230,119 @@ export async function getOrderReviewStatus(
     delivered: order.status === "DELIVERED",
     reviewed: Boolean(review),
     review: review ? mapReview(review) : null,
+  };
+}
+
+/* -------------------------------------------------------
+   PUBLIC: GET SELLER RATING & REVIEWS
+------------------------------------------------------- */
+
+export async function getSellerReviews(
+  sellerId: string,
+  pageValue: unknown = 1,
+  limitValue: unknown = 10,
+) {
+  if (!sellerId || !sellerId.trim()) {
+    throw new ReviewServiceError("Seller ID is required");
+  }
+
+  const db = getDB();
+
+  const seller = await db
+    .collection(COLLECTIONS.USERS)
+    .findOne(getUserQuery(sellerId), {
+      projection: {
+        _id: 1,
+        id: 1,
+        name: 1,
+        role: 1,
+      },
+    });
+
+  if (!seller || seller.role !== "SELLER") {
+    throw new ReviewServiceError("Seller not found", 404);
+  }
+
+  const requestedPage = Number(pageValue) || 1;
+  const requestedLimit = Number(limitValue) || 10;
+
+  const page =
+    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+
+  const limit =
+    Number.isInteger(requestedLimit) && requestedLimit > 0
+      ? Math.min(requestedLimit, 50)
+      : 10;
+
+  const skip = (page - 1) * limit;
+
+  const reviewsCollection = db.collection(COLLECTIONS.REVIEWS);
+
+  const query = { sellerId };
+
+  const [reviews, total, ratingStats] = await Promise.all([
+    reviewsCollection
+      .find(query)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .toArray(),
+
+    reviewsCollection.countDocuments(query),
+
+    reviewsCollection
+      .aggregate([
+        { $match: query },
+        {
+          $group: {
+            _id: "$rating",
+            count: { $sum: 1 },
+            totalRating: { $sum: "$rating" },
+          },
+        },
+      ])
+      .toArray(),
+  ]);
+
+  const ratingBreakdown = {
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+    5: 0,
+  };
+
+  let totalRating = 0;
+
+  for (const item of ratingStats) {
+    const rating = Number(item._id);
+    const count = Number(item.count);
+
+    if (rating >= 1 && rating <= 5) {
+      ratingBreakdown[rating as 1 | 2 | 3 | 4 | 5] = count;
+      totalRating += Number(item.totalRating);
+    }
+  }
+
+  return {
+    seller: {
+      id: seller.id || seller._id.toString(),
+      name: seller.name || "ReLoop Seller",
+    },
+
+    rating: {
+      average: total > 0 ? Number((totalRating / total).toFixed(1)) : 0,
+      totalReviews: total,
+      breakdown: ratingBreakdown,
+    },
+
+    reviews: reviews.map(mapReview),
+
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
   };
 }

@@ -24,6 +24,19 @@ const ALLOWED_CONDITIONS: ListingCondition[] = [
   "FAIR",
 ];
 
+// Generate a readable, unique slug for every listing.
+function generateListingSlug(title: string, id: ObjectId): string {
+  const baseSlug = title
+    .trim()
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  return `${baseSlug || "listing"}-${id.toString()}`;
+}
+
 async function uploadListingImages(imageBuffers: Buffer[]) {
   const uploadedImages = await Promise.all(
     imageBuffers.map(async (imageBuffer, index) => {
@@ -111,8 +124,15 @@ export async function createSellerListing(
 
   const now = new Date();
 
+  // Generate a unique MongoDB ObjectId first.
+  const listingId = new ObjectId();
+
+  // Every listing gets a unique slug, even if titles are identical.
+  const slug = generateListingSlug(title, listingId);
+
   const listing = {
     title,
+    slug,
     description,
     categoryId: input.categoryId,
     categoryName: category.name,
@@ -129,10 +149,13 @@ export async function createSellerListing(
     updatedAt: now,
   };
 
-  const result = await db.collection(COLLECTIONS.LISTINGS).insertOne(listing);
+  await db.collection(COLLECTIONS.LISTINGS).insertOne({
+    _id: listingId,
+    ...listing,
+  });
 
   return {
-    id: result.insertedId.toString(),
+    id: listingId.toString(),
     ...listing,
     images: images.map((image) => ({
       id: image.id,
@@ -170,6 +193,7 @@ export async function getSellerListings(
   const safeListings = listings.map((listing) => ({
     id: listing._id.toString(),
     title: listing.title,
+    slug: listing.slug || "",
     description: listing.description,
     categoryId: listing.categoryId,
     categoryName: listing.categoryName,
@@ -236,14 +260,7 @@ export async function updateSellerListing(
     throw new Error("Price must be greater than zero");
   }
 
-  const allowedConditions: ListingCondition[] = [
-    "NEW",
-    "LIKE_NEW",
-    "GOOD",
-    "FAIR",
-  ];
-
-  if (!allowedConditions.includes(input.condition)) {
+  if (!ALLOWED_CONDITIONS.includes(input.condition)) {
     throw new Error("Invalid product condition");
   }
 
@@ -274,10 +291,8 @@ export async function updateSellerListing(
   }
 
   const oldImages = existingListing.images || [];
-
   const keepImageIds = input.keepImageIds || [];
 
-  // Verify every requested old image belongs to this listing.
   const keptImages = oldImages.filter((image: { id: string }) =>
     keepImageIds.includes(image.id),
   );
@@ -318,6 +333,10 @@ export async function updateSellerListing(
 
   const now = new Date();
 
+  // Repair old listings that may not have a slug.
+  const slug =
+    existingListing.slug || generateListingSlug(title, new ObjectId(listingId));
+
   await listingsCollection.updateOne(
     {
       _id: new ObjectId(listingId),
@@ -326,6 +345,7 @@ export async function updateSellerListing(
     {
       $set: {
         title,
+        slug,
         description,
         categoryId: input.categoryId,
         categoryName: category.name,
@@ -343,6 +363,7 @@ export async function updateSellerListing(
   return {
     id: listingId,
     title,
+    slug,
     description,
     categoryId: input.categoryId,
     categoryName: category.name,

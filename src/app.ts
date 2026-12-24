@@ -17,6 +17,7 @@ import publicListingsRoutes from "./modules/listings/public.listings.routes.js";
 import ordersRoutes from "./modules/orders/orders.routes.js";
 import sellerOrdersRoutes from "./modules/orders/seller.orders.routes.js";
 import reviewsRoutes from "./modules/reviews/reviews.routes.js";
+import sellerReviewsRoutes from "./modules/reviews/seller-reviews.routes.js";
 
 const app = express();
 
@@ -56,5 +57,7 @@ app.use("/api/seller/orders", sellerOrdersRoutes);
 app.use("/api/listings", publicListingsRoutes);
 app.use("/api/orders", ordersRoutes);
 app.use("/api/reviews", reviewsRoutes);
+
+app.use("/api/sellers", sellerReviewsRoutes);
 
 export default app;

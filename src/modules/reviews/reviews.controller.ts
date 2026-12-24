@@ -4,6 +4,7 @@ import {
   createReview,
   getMyReviews,
   getOrderReviewStatus,
+  getSellerReviews,
   ReviewServiceError,
 } from "./reviews.service.js";
 
@@ -27,6 +28,12 @@ function getOrderId(req: Request) {
   return Array.isArray(req.params.orderId)
     ? req.params.orderId[0]
     : req.params.orderId;
+}
+
+function getSellerId(req: Request) {
+  return Array.isArray(req.params.sellerId)
+    ? req.params.sellerId[0]
+    : req.params.sellerId;
 }
 
 /* BUYER: CREATE REVIEW */
@@ -102,5 +109,25 @@ export async function getOrderReviewStatusController(
     });
   } catch (error) {
     return handleReviewError(error, res, "Failed to fetch review status");
+  }
+}
+
+/* PUBLIC: GET SELLER RATING & REVIEWS */
+
+export async function getSellerReviewsController(req: Request, res: Response) {
+  try {
+    const result = await getSellerReviews(
+      getSellerId(req),
+      req.query.page,
+      req.query.limit,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Seller reviews fetched successfully",
+      data: result,
+    });
+  } catch (error) {
+    return handleReviewError(error, res, "Failed to fetch seller reviews");
   }
 }
