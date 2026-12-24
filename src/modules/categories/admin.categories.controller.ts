@@ -7,7 +7,12 @@ import {
   updateCategory,
   updateCategoryStatus,
   deleteCategory,
+  CategoryInUseError,
 } from "./admin.categories.service.js";
+
+/* -------------------------------------------------------
+   ERROR HELPERS
+------------------------------------------------------- */
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong";
@@ -16,8 +21,18 @@ function getErrorMessage(error: unknown) {
 function getErrorStatus(error: unknown) {
   const message = getErrorMessage(error);
 
-  if (message === "Category not found") return 404;
-  if (message === "Invalid category ID") return 400;
+  if (error instanceof CategoryInUseError) {
+    return 409;
+  }
+
+  if (message === "Category not found") {
+    return 404;
+  }
+
+  if (message === "Invalid category ID") {
+    return 400;
+  }
+
   if (
     message === "Category already exists" ||
     message === "Category name is required" ||
@@ -29,10 +44,14 @@ function getErrorStatus(error: unknown) {
   return 500;
 }
 
-// CREATE CATEGORY
+/* -------------------------------------------------------
+   CREATE CATEGORY
+------------------------------------------------------- */
+
 export async function createCategoryController(req: Request, res: Response) {
   try {
     const name = typeof req.body.name === "string" ? req.body.name : "";
+
     const description =
       typeof req.body.description === "string" ? req.body.description : "";
 
@@ -64,7 +83,10 @@ export async function createCategoryController(req: Request, res: Response) {
   }
 }
 
-// GET ALL CATEGORIES
+/* -------------------------------------------------------
+   GET ALL CATEGORIES
+------------------------------------------------------- */
+
 export async function getCategoriesController(req: Request, res: Response) {
   try {
     const result = await getCategories({
@@ -90,7 +112,10 @@ export async function getCategoriesController(req: Request, res: Response) {
   }
 }
 
-// GET SINGLE CATEGORY
+/* -------------------------------------------------------
+   GET SINGLE CATEGORY
+------------------------------------------------------- */
+
 export async function getCategoryByIdController(req: Request, res: Response) {
   try {
     const categoryId = req.params.id;
@@ -119,7 +144,10 @@ export async function getCategoryByIdController(req: Request, res: Response) {
   }
 }
 
-// UPDATE CATEGORY
+/* -------------------------------------------------------
+   UPDATE CATEGORY
+------------------------------------------------------- */
+
 export async function updateCategoryController(req: Request, res: Response) {
   try {
     const categoryId = req.params.id;
@@ -166,7 +194,10 @@ export async function updateCategoryController(req: Request, res: Response) {
   }
 }
 
-// ACTIVATE / DEACTIVATE CATEGORY
+/* -------------------------------------------------------
+   ACTIVATE / DEACTIVATE CATEGORY
+------------------------------------------------------- */
+
 export async function updateCategoryStatusController(
   req: Request,
   res: Response,
@@ -209,7 +240,10 @@ export async function updateCategoryStatusController(
   }
 }
 
-// DELETE CATEGORY
+/* -------------------------------------------------------
+   DELETE CATEGORY — PROTECTED
+------------------------------------------------------- */
+
 export async function deleteCategoryController(req: Request, res: Response) {
   try {
     const categoryId = req.params.id;
@@ -230,6 +264,18 @@ export async function deleteCategoryController(req: Request, res: Response) {
     });
   } catch (error) {
     console.error("Delete category error:", error);
+
+    // Give the frontend an explicit conflict response
+    // and the number of attached listings.
+    if (error instanceof CategoryInUseError) {
+      return res.status(409).json({
+        success: false,
+        message: error.message,
+        data: {
+          listingCount: error.listingCount,
+        },
+      });
+    }
 
     return res.status(getErrorStatus(error)).json({
       success: false,

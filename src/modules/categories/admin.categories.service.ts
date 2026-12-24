@@ -14,6 +14,29 @@ type CategoryInput = {
   imageBuffer?: Buffer;
 };
 
+/* -------------------------------------------------------
+   CATEGORY IN USE ERROR
+------------------------------------------------------- */
+
+export class CategoryInUseError extends Error {
+  listingCount: number;
+
+  constructor(listingCount: number) {
+    const label = listingCount === 1 ? "listing" : "listings";
+
+    super(
+      `Cannot delete this category because it is assigned to ${listingCount} ${label}. Reassign or remove those ${label} first.`,
+    );
+
+    this.name = "CategoryInUseError";
+    this.listingCount = listingCount;
+  }
+}
+
+/* -------------------------------------------------------
+   HELPERS
+------------------------------------------------------- */
+
 function generateSlug(value: string) {
   return value
     .toLowerCase()
@@ -58,7 +81,10 @@ async function uploadCategoryImage(imageBuffer: Buffer) {
   );
 }
 
-// CREATE CATEGORY
+/* -------------------------------------------------------
+   CREATE CATEGORY
+------------------------------------------------------- */
+
 export async function createCategory(input: CategoryInput) {
   const db = getDB();
   const categories = db.collection(COLLECTIONS.CATEGORIES);
@@ -108,7 +134,10 @@ export async function createCategory(input: CategoryInput) {
   };
 }
 
-// GET ALL CATEGORIES (ADMIN)
+/* -------------------------------------------------------
+   GET ALL CATEGORIES (ADMIN)
+------------------------------------------------------- */
+
 export async function getCategories(params: {
   page?: unknown;
   limit?: unknown;
@@ -129,8 +158,18 @@ export async function getCategories(params: {
 
   if (search) {
     query.$or = [
-      { name: { $regex: escapeRegex(search), $options: "i" } },
-      { description: { $regex: escapeRegex(search), $options: "i" } },
+      {
+        name: {
+          $regex: escapeRegex(search),
+          $options: "i",
+        },
+      },
+      {
+        description: {
+          $regex: escapeRegex(search),
+          $options: "i",
+        },
+      },
     ];
   }
 
@@ -144,6 +183,7 @@ export async function getCategories(params: {
 
   const [totalCategories, result] = await Promise.all([
     categories.countDocuments(query),
+
     categories
       .find(query)
       .sort({ createdAt: -1 })
@@ -160,6 +200,7 @@ export async function getCategories(params: {
       id: category._id.toString(),
       _id: undefined,
     })),
+
     pagination: {
       currentPage: page,
       limit,
@@ -171,9 +212,13 @@ export async function getCategories(params: {
   };
 }
 
-// GET ACTIVE CATEGORIES (PUBLIC HOME PAGE)
+/* -------------------------------------------------------
+   GET ACTIVE CATEGORIES (PUBLIC HOME PAGE)
+------------------------------------------------------- */
+
 export async function getActiveCategories() {
   const db = getDB();
+
   const categories = db.collection(COLLECTIONS.CATEGORIES);
 
   const result = await categories
@@ -200,7 +245,10 @@ export async function getActiveCategories() {
   }));
 }
 
-// GET SINGLE CATEGORY
+/* -------------------------------------------------------
+   GET SINGLE CATEGORY
+------------------------------------------------------- */
+
 export async function getCategoryById(id: string) {
   if (!ObjectId.isValid(id)) {
     throw new Error("Invalid category ID");
@@ -208,9 +256,9 @@ export async function getCategoryById(id: string) {
 
   const db = getDB();
 
-  const category = await db
-    .collection(COLLECTIONS.CATEGORIES)
-    .findOne({ _id: new ObjectId(id) });
+  const category = await db.collection(COLLECTIONS.CATEGORIES).findOne({
+    _id: new ObjectId(id),
+  });
 
   if (!category) {
     throw new Error("Category not found");
@@ -223,7 +271,10 @@ export async function getCategoryById(id: string) {
   };
 }
 
-// UPDATE CATEGORY
+/* -------------------------------------------------------
+   UPDATE CATEGORY
+------------------------------------------------------- */
+
 export async function updateCategory(
   id: string,
   input: Partial<CategoryInput>,
@@ -233,6 +284,7 @@ export async function updateCategory(
   }
 
   const db = getDB();
+
   const categories = db.collection(COLLECTIONS.CATEGORIES);
 
   const categoryId = new ObjectId(id);
@@ -259,8 +311,14 @@ export async function updateCategory(
 
     const duplicate = await categories.findOne({
       _id: { $ne: categoryId },
+
       $or: [
-        { name: { $regex: `^${escapeRegex(name)}$`, $options: "i" } },
+        {
+          name: {
+            $regex: `^${escapeRegex(name)}$`,
+            $options: "i",
+          },
+        },
         { slug },
       ],
     });
@@ -289,17 +347,22 @@ export async function updateCategory(
   return getCategoryById(id);
 }
 
-// ACTIVATE / DEACTIVATE CATEGORY
+/* -------------------------------------------------------
+   ACTIVATE / DEACTIVATE CATEGORY
+------------------------------------------------------- */
+
 export async function updateCategoryStatus(id: string, isActive: boolean) {
   if (!ObjectId.isValid(id)) {
     throw new Error("Invalid category ID");
   }
 
   const db = getDB();
+
   const categories = db.collection(COLLECTIONS.CATEGORIES);
 
   const result = await categories.updateOne(
     { _id: new ObjectId(id) },
+
     {
       $set: {
         isActive,
@@ -315,26 +378,57 @@ export async function updateCategoryStatus(id: string, isActive: boolean) {
   return getCategoryById(id);
 }
 
-// DELETE CATEGORY
+/* -------------------------------------------------------
+   DELETE CATEGORY — PROTECTED
+------------------------------------------------------- */
+
 export async function deleteCategory(id: string) {
   if (!ObjectId.isValid(id)) {
     throw new Error("Invalid category ID");
   }
 
   const db = getDB();
-  const categories = db.collection(COLLECTIONS.CATEGORIES);
 
+  const categories = db.collection(COLLECTIONS.CATEGORIES);
+  const listings = db.collection(COLLECTIONS.LISTINGS);
+
+  const categoryId = new ObjectId(id);
+
+  // Step 1: Confirm category exists.
   const category = await categories.findOne({
-    _id: new ObjectId(id),
+    _id: categoryId,
   });
 
   if (!category) {
     throw new Error("Category not found");
   }
 
-  await categories.deleteOne({
-    _id: new ObjectId(id),
+  // Step 2: Count every listing linked to this category.
+  // Listing creation stores categoryId as a string.
+  // ObjectId is also included for compatibility with legacy data.
+  //
+  // No status filter is applied. Pending, approved, rejected,
+  // sold and other linked listings must all be considered.
+
+  const attachedListingCount = await listings.countDocuments({
+    categoryId: {
+      $in: [id, categoryId],
+    },
   });
+
+  // Step 3: Block deletion when listings are attached.
+  if (attachedListingCount > 0) {
+    throw new CategoryInUseError(attachedListingCount);
+  }
+
+  // Step 4: Delete only when no listing references this category.
+  const result = await categories.deleteOne({
+    _id: categoryId,
+  });
+
+  if (result.deletedCount === 0) {
+    throw new Error("Category not found");
+  }
 
   return {
     id,
