@@ -19,6 +19,8 @@ import userManagementAdminRoutes from "./modules/userManagement/userManagement.a
 import sellerDashboardRoutes from "./modules/seller/seller.dashboard.routes.js";
 import sellerProfileRoutes from "./modules/seller/seller.profile.routes.js";
 
+import buyerProfileRoutes from "./modules/buyer/buyer.profile.routes.js";
+
 import adminCategoriesRoutes from "./modules/categories/admin.categories.routes.js";
 import publicCategoriesRoutes from "./modules/categories/public.categories.routes.js";
 
@@ -87,6 +89,12 @@ app.use("/api/admin/reports", adminReportsRoutes);
 app.use("/api/admin/categories", adminCategoriesRoutes);
 
 // ==========================================
+// BUYER ROUTES
+// ==========================================
+
+app.use("/api/buyer/profile", buyerProfileRoutes);
+
+// ==========================================
 // BUYER TO SELLER APPLICATION
 // SELLER PROFILE
 // ==========================================
@@ -111,7 +119,7 @@ app.use("/api/listings", publicListingsRoutes);
 app.use("/api/listings", listingReviewsRoutes);
 
 // ==========================================
-// BUYER ROUTES
+// BUYER ORDER & REVIEW ROUTES
 // ==========================================
 
 app.use("/api/orders", ordersRoutes);
