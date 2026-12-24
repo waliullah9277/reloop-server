@@ -22,6 +22,8 @@ import sellerReviewsRoutes from "./modules/reviews/seller-reviews.routes.js";
 import listingReviewsRoutes from "./modules/reviews/listing-reviews.routes.js";
 
 import paymentsRoutes from "./modules/payments/payments.routes.js";
+import wishlistRoutes from "./modules/wishlist/wishlist.routes.js";
+
 import { stripeWebhookController } from "./modules/payments/payments.controller.js";
 
 const app = express();
@@ -77,6 +79,9 @@ app.use("/api/listings", listingReviewsRoutes);
 app.use("/api/orders", ordersRoutes);
 app.use("/api/reviews", reviewsRoutes);
 app.use("/api/sellers", sellerReviewsRoutes);
+
+// Buyer and seller wishlist
+app.use("/api/wishlist", wishlistRoutes);
 
 app.use("/api/payments", paymentsRoutes);
 
