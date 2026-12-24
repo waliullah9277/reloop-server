@@ -15,6 +15,10 @@ const MAX_LIMIT = 50;
 
 type ApplicationStatus = "PENDING" | "APPROVED" | "REJECTED";
 
+/* -------------------------------------------------------
+   HELPERS
+------------------------------------------------------- */
+
 function buildUserIdQuery(userId: string | ObjectId) {
   const userIdString = userId.toString();
 
@@ -24,7 +28,9 @@ function buildUserIdQuery(userId: string | ObjectId) {
   ];
 
   if (ObjectId.isValid(userIdString)) {
-    conditions.push({ _id: new ObjectId(userIdString) });
+    conditions.push({
+      _id: new ObjectId(userIdString),
+    });
   }
 
   return { $or: conditions };
@@ -42,7 +48,9 @@ function getUserIdentifiers(user: Record<string, any>) {
     identifiers.push(user._id.toString());
   }
 
-  return identifiers;
+  return [
+    ...new Map(identifiers.map((value) => [value.toString(), value])).values(),
+  ];
 }
 
 function normalizeStatus(value: unknown): ApplicationStatus {
@@ -59,7 +67,10 @@ function formatDateValue(value: unknown) {
   return value instanceof Date || typeof value === "string" ? value : null;
 }
 
-// GET all seller accounts with pagination, search and status filter
+/* -------------------------------------------------------
+   GET ALL SELLER ACCOUNTS
+------------------------------------------------------- */
+
 router.get(
   "/",
   requireAuth,
@@ -108,7 +119,7 @@ router.get(
         });
       }
 
-      // Get every seller account from users collection.
+      // Get existing seller accounts.
       const sellerUsers = await usersCollection
         .find({
           $or: [{ role: "SELLER" }, { accountType: "SELLER" }],
@@ -116,13 +127,13 @@ router.get(
         .sort({ createdAt: -1 })
         .toArray();
 
-      // Get application documents if they exist.
+      // Get seller application documents.
       const applicationDocuments = await applicationsCollection
         .find({})
         .sort({ createdAt: -1 })
         .toArray();
 
-      // Match application documents with their users.
+      // Match applications with seller accounts.
       const applicationMap = new Map<string, Record<string, any>>();
 
       for (const application of applicationDocuments) {
@@ -136,7 +147,7 @@ router.get(
       }
 
       const formattedApplications = sellerUsers.map((user) => {
-        const identifiers = getUserIdentifiers(user);
+        const identifiers = getUserIdentifiers(user as Record<string, any>);
 
         let application: Record<string, any> | undefined;
 
@@ -152,6 +163,18 @@ router.get(
 
         const userId = user.id || user._id?.toString() || "";
 
+        const hasPrivateNid = Boolean(application?.nidDocument?.data);
+
+        const legacyDocumentUrl =
+          application?.documentUrl || application?.nidOrDocument || "";
+
+        // Private NID uses the authenticated Admin endpoint.
+        const documentUrl = hasPrivateNid
+          ? `/api/admin/seller-applications/${encodeURIComponent(
+              userId,
+            )}/document`
+          : legacyDocumentUrl;
+
         return {
           id: application?._id?.toString() || userId,
           userId,
@@ -164,11 +187,9 @@ router.get(
             user.businessDescription ||
             "",
 
-          nidOrDocument:
-            application?.nidOrDocument || application?.documentUrl || "",
-
-          documentUrl:
-            application?.documentUrl || application?.nidOrDocument || "",
+          nidOrDocument: documentUrl,
+          documentUrl,
+          hasNidDocument: hasPrivateNid,
 
           status: sellerStatus,
 
@@ -192,16 +213,16 @@ router.get(
         };
       });
 
-      // Apply status filter.
       let filteredApplications = formattedApplications;
 
+      // Filter by status.
       if (status !== "ALL") {
         filteredApplications = filteredApplications.filter(
           (application) => application.status === status,
         );
       }
 
-      // Apply search before pagination.
+      // Search by applicant and business information.
       if (search) {
         filteredApplications = filteredApplications.filter((application) => {
           const searchableText = [
@@ -218,6 +239,7 @@ router.get(
         });
       }
 
+      // Pagination.
       const totalApplications = filteredApplications.length;
 
       const totalPages = Math.ceil(totalApplications / limit);
@@ -238,13 +260,9 @@ router.get(
         pagination: {
           currentPage: page,
           limit,
-
-          // totalUsers is kept for compatibility with frontend service.
           totalUsers: totalApplications,
           totalApplications,
-
           totalPages,
-
           hasNextPage: page < totalPages,
           hasPreviousPage: page > 1,
         },
@@ -260,7 +278,116 @@ router.get(
   },
 );
 
-// PATCH approve or reject a seller account
+/* -------------------------------------------------------
+   VIEW PRIVATE NID DOCUMENT
+   Admin authentication is required.
+------------------------------------------------------- */
+
+router.get(
+  "/:userId/document",
+  requireAuth,
+  authorizeRoles("ADMIN"),
+  async (req: Request, res: Response) => {
+    try {
+      const userIdParam = req.params.userId;
+
+      const userId = Array.isArray(userIdParam) ? userIdParam[0] : userIdParam;
+
+      if (!userId) {
+        return res.status(400).json({
+          success: false,
+          message: "User ID is required",
+        });
+      }
+
+      const db = getDB();
+
+      const usersCollection = db.collection(COLLECTIONS.USERS);
+
+      const applicationsCollection = db.collection(
+        COLLECTIONS.SELLER_APPLICATIONS,
+      );
+
+      const user = await usersCollection.findOne(buildUserIdQuery(userId));
+
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: "Seller account not found",
+        });
+      }
+
+      const identifiers = getUserIdentifiers(user as Record<string, any>);
+
+      const application = await applicationsCollection.findOne({
+        userId: {
+          $in: identifiers,
+        },
+      });
+
+      const nidDocument = application?.nidDocument;
+
+      if (!nidDocument?.data) {
+        return res.status(404).json({
+          success: false,
+          message: "NID document was not found",
+        });
+      }
+
+      const allowedTypes = new Set([
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "image/avif",
+        "application/pdf",
+      ]);
+
+      const contentType = String(nidDocument.contentType || "");
+
+      if (!allowedTypes.has(contentType)) {
+        return res.status(415).json({
+          success: false,
+          message: "Unsupported NID document format",
+        });
+      }
+
+      const storedData = nidDocument.data;
+
+      const fileBuffer = Buffer.isBuffer(storedData)
+        ? storedData
+        : Buffer.from(storedData.buffer || storedData);
+
+      const safeFileName = String(
+        nidDocument.fileName || "seller-nid-document",
+      ).replace(/[^\w.-]/g, "_");
+
+      res.setHeader("Content-Type", contentType);
+
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${safeFileName}"`,
+      );
+
+      res.setHeader("Content-Length", fileBuffer.length);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+
+      return res.status(200).send(fileBuffer);
+    } catch (error) {
+      console.error("View seller NID document error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Failed to retrieve NID document",
+      });
+    }
+  },
+);
+
+/* -------------------------------------------------------
+   APPROVE OR REJECT SELLER
+------------------------------------------------------- */
+
 router.patch(
   "/:userId/status",
   requireAuth,
@@ -304,11 +431,29 @@ router.patch(
         });
       }
 
-      // Only seller accounts can be approved or rejected here.
       if (user.role !== "SELLER" && user.accountType !== "SELLER") {
         return res.status(400).json({
           success: false,
           message: "This account is not a seller account",
+        });
+      }
+
+      // Find the seller's application before changing account status.
+      const applicationUserIds = getUserIdentifiers(
+        user as Record<string, any>,
+      );
+
+      const application = await applicationsCollection.findOne({
+        userId: {
+          $in: applicationUserIds,
+        },
+      });
+
+      // NID is mandatory before seller approval.
+      if (status === "APPROVED" && !application?.nidDocument?.data) {
+        return res.status(400).json({
+          success: false,
+          message: "Seller must submit an NID document before approval.",
         });
       }
 
@@ -323,7 +468,6 @@ router.patch(
         userUpdate.role = "SELLER";
         userUpdate.accountType = "SELLER";
       } else {
-        // A rejected seller should not retain seller permissions.
         userUpdate.role = "USER";
       }
 
@@ -333,16 +477,6 @@ router.patch(
           $set: userUpdate,
         },
       );
-
-      // Find application document if one exists.
-      // It is optional because seller accounts can exist without one.
-      const applicationUserIds = getUserIdentifiers(user);
-
-      const application = await applicationsCollection.findOne({
-        userId: {
-          $in: applicationUserIds,
-        },
-      });
 
       if (application) {
         await applicationsCollection.updateOne(

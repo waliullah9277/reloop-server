@@ -9,6 +9,7 @@ import adminDashboardRoutes from "./modules/admin/admin.dashboard.routes.js";
 import adminListingsRoutes from "./modules/admin/admin.listings.routes.js";
 import userManagementAdminRoutes from "./modules/userManagement/userManagement.admin.routes.js";
 import sellerDashboardRoutes from "./modules/seller/seller.dashboard.routes.js";
+import sellerProfileRoutes from "./modules/seller/seller.profile.routes.js";
 import adminCategoriesRoutes from "./modules/categories/admin.categories.routes.js";
 import publicCategoriesRoutes from "./modules/categories/public.categories.routes.js";
 import sellerListingsRoutes from "./modules/seller/seller.listings.routes.js";
@@ -68,6 +69,8 @@ app.use("/api/admin/users", userManagementAdminRoutes);
 app.use("/api/admin/listings", adminListingsRoutes);
 
 app.use("/api/seller/dashboard", sellerDashboardRoutes);
+app.use("/api/seller/profile", sellerProfileRoutes);
+
 app.use("/api/admin/categories", adminCategoriesRoutes);
 app.use("/api/categories", publicCategoriesRoutes);
 app.use("/api/seller/listings", sellerListingsRoutes);
@@ -80,7 +83,6 @@ app.use("/api/orders", ordersRoutes);
 app.use("/api/reviews", reviewsRoutes);
 app.use("/api/sellers", sellerReviewsRoutes);
 
-// Buyer and seller wishlist
 app.use("/api/wishlist", wishlistRoutes);
 
 app.use("/api/payments", paymentsRoutes);
