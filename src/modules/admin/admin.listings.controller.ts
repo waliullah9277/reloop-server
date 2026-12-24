@@ -4,6 +4,7 @@ import {
   getAdminListings,
   getAdminListingById,
   updateAdminListingStatus,
+  removeAdminListing,
 } from "./admin.listings.service.js";
 
 function getErrorMessage(error: unknown) {
@@ -16,12 +17,22 @@ function getErrorStatus(error: unknown) {
   if (message === "Listing not found") return 404;
 
   if (
+    message === "Listing has already been removed" ||
+    message.includes("active checkout reservation") ||
+    message.includes("could not be removed")
+  ) {
+    return 409;
+  }
+
+  if (
     message === "Invalid listing ID" ||
     message === "Invalid listing status filter" ||
     message === "Status must be APPROVED or REJECTED" ||
     message === "Rejection reason is required" ||
     message === "Only pending listings can be reviewed" ||
-    message === "Listing has already been reviewed"
+    message === "Listing has already been reviewed" ||
+    message === "Removed listings cannot be reviewed" ||
+    message.startsWith("Removal reason must be")
   ) {
     return 400;
   }
@@ -29,7 +40,10 @@ function getErrorStatus(error: unknown) {
   return 500;
 }
 
-// GET ALL LISTINGS
+/* -------------------------------------------------------
+   GET ALL LISTINGS
+------------------------------------------------------- */
+
 export async function getAdminListingsController(req: Request, res: Response) {
   try {
     const result = await getAdminListings({
@@ -55,7 +69,10 @@ export async function getAdminListingsController(req: Request, res: Response) {
   }
 }
 
-// GET SINGLE LISTING
+/* -------------------------------------------------------
+   GET SINGLE LISTING
+------------------------------------------------------- */
+
 export async function getAdminListingByIdController(
   req: Request,
   res: Response,
@@ -78,8 +95,6 @@ export async function getAdminListingByIdController(
       data: listing,
     });
   } catch (error) {
-    console.error("Get admin listing details error:", error);
-
     return res.status(getErrorStatus(error)).json({
       success: false,
       message: getErrorMessage(error),
@@ -87,7 +102,10 @@ export async function getAdminListingByIdController(
   }
 }
 
-// APPROVE OR REJECT LISTING
+/* -------------------------------------------------------
+   APPROVE OR REJECT LISTING
+------------------------------------------------------- */
+
 export async function updateAdminListingStatusController(
   req: Request,
   res: Response,
@@ -110,6 +128,7 @@ export async function updateAdminListingStatusController(
     }
 
     const status = req.body.status;
+
     const rejectionReason =
       typeof req.body.rejectionReason === "string"
         ? req.body.rejectionReason
@@ -138,8 +157,52 @@ export async function updateAdminListingStatusController(
       data: listing,
     });
   } catch (error) {
-    console.error("Update admin listing status error:", error);
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      message: getErrorMessage(error),
+    });
+  }
+}
 
+/* -------------------------------------------------------
+   REMOVE LISTING BY ADMIN
+------------------------------------------------------- */
+
+export async function removeAdminListingController(
+  req: Request,
+  res: Response,
+) {
+  try {
+    if (!req.authUser) {
+      return res.status(401).json({
+        success: false,
+        message: "You are not authenticated",
+      });
+    }
+
+    const listingId = req.params.id;
+
+    if (typeof listingId !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid listing ID",
+      });
+    }
+
+    const reason = typeof req.body.reason === "string" ? req.body.reason : "";
+
+    const listing = await removeAdminListing(
+      listingId,
+      req.authUser.id,
+      reason,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Listing removed from marketplace successfully",
+      data: listing,
+    });
+  } catch (error) {
     return res.status(getErrorStatus(error)).json({
       success: false,
       message: getErrorMessage(error),

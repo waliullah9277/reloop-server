@@ -70,7 +70,7 @@ function getSort(sortValue: unknown): Sort {
 }
 
 /* -------------------------------------------------------
-   PUBLIC SELLER INFORMATION
+   PUBLIC SELLER
 ------------------------------------------------------- */
 
 async function getPublicSeller(sellerId: string) {
@@ -84,7 +84,9 @@ async function getPublicSeller(sellerId: string) {
   };
 
   if (ObjectId.isValid(sellerId)) {
-    sellerQuery.$or.push({ _id: new ObjectId(sellerId) });
+    sellerQuery.$or.push({
+      _id: new ObjectId(sellerId),
+    });
   }
 
   const seller = await db.collection(COLLECTIONS.USERS).findOne(sellerQuery);
@@ -115,11 +117,13 @@ function mapPublicListing(listing: any, seller: any) {
     condition: listing.condition,
     availability: listing.availability || "AVAILABLE",
     location: listing.location,
+
     images: (listing.images || []).map((image: any) => ({
       id: image.id,
       url: image.url,
       displayUrl: image.displayUrl || image.url,
     })),
+
     seller,
     views: listing.views || 0,
     createdAt: listing.createdAt,
@@ -132,7 +136,6 @@ function mapPublicListing(listing: any, seller: any) {
 ------------------------------------------------------- */
 
 export async function getPublicListings(params: GetPublicListingsParams) {
-  // Release expired unpaid reservations before querying public listings.
   await cleanupExpiredListingReservations();
 
   const db = getDB();
@@ -142,7 +145,6 @@ export async function getPublicListings(params: GetPublicListingsParams) {
 
   const { page, limit, skip } = getPagination(params.page, params.limit);
 
-  // Only active categories are visible publicly.
   const activeCategories = await categoriesCollection
     .find({ isActive: true })
     .project({ _id: 1 })
@@ -167,6 +169,9 @@ export async function getPublicListings(params: GetPublicListingsParams) {
   const query: Record<string, any> = {
     status: "APPROVED",
 
+    // Do not expose removed listings.
+    isRemoved: { $ne: true },
+
     // SOLD products remain visible.
     // RESERVED products remain hidden publicly.
     availability: { $ne: "RESERVED" },
@@ -174,9 +179,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     categoryId: { $in: activeCategoryIds },
   };
 
-  // ==========================================
-  // SEARCH BY TITLE, DESCRIPTION AND LOCATION
-  // ==========================================
+  /* Search */
 
   const search = typeof params.search === "string" ? params.search.trim() : "";
 
@@ -194,9 +197,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     ];
   }
 
-  // ==========================================
-  // CATEGORY FILTER
-  // ==========================================
+  /* Category */
 
   const categoryId =
     typeof params.categoryId === "string" ? params.categoryId.trim() : "";
@@ -221,9 +222,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     query.categoryId = categoryId;
   }
 
-  // ==========================================
-  // CONDITION FILTER
-  // ==========================================
+  /* Condition */
 
   const condition =
     typeof params.condition === "string"
@@ -238,9 +237,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     query.condition = condition;
   }
 
-  // ==========================================
-  // MINIMUM AND MAXIMUM PRICE
-  // ==========================================
+  /* Price */
 
   const minPrice =
     params.minPrice !== undefined && params.minPrice !== ""
@@ -276,9 +273,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     }
   }
 
-  // ==========================================
-  // DEDICATED LOCATION FILTER
-  // ==========================================
+  /* Dedicated location filter */
 
   const location =
     typeof params.location === "string" ? params.location.trim() : "";
@@ -294,11 +289,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
     };
   }
 
-  // ==========================================
-  // DATABASE QUERY
-  // Search, filters, sorting and pagination
-  // are all processed by MongoDB.
-  // ==========================================
+  /* Database query */
 
   const [total, result] = await Promise.all([
     listingsCollection.countDocuments(query),
@@ -311,9 +302,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
       .toArray(),
   ]);
 
-  // ==========================================
-  // PUBLIC SELLER INFORMATION
-  // ==========================================
+  /* Seller information */
 
   const sellerIds = [
     ...new Set(
@@ -338,6 +327,7 @@ export async function getPublicListings(params: GetPublicListingsParams) {
 
   return {
     listings,
+
     pagination: {
       page,
       limit,
@@ -364,8 +354,9 @@ export async function getPublicListingById(listingId: string | string[]) {
     _id: new ObjectId(listingId),
     status: "APPROVED",
 
-    // A sold listing can still be viewed.
-    // A reserved listing cannot be viewed publicly.
+    // Removed listings must not open through direct URLs.
+    isRemoved: { $ne: true },
+
     availability: { $ne: "RESERVED" },
   });
 

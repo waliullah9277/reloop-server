@@ -9,6 +9,7 @@ import {
   getAdminListingsController,
   getAdminListingByIdController,
   updateAdminListingStatusController,
+  removeAdminListingController,
 } from "./admin.listings.controller.js";
 
 const router = Router();
@@ -24,5 +25,8 @@ router.get("/:id", getAdminListingByIdController);
 
 // APPROVE or REJECT listing
 router.patch("/:id/status", updateAdminListingStatusController);
+
+// REMOVE listing from public marketplace
+router.patch("/:id/remove", removeAdminListingController);
 
 export default router;
