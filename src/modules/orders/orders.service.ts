@@ -34,13 +34,10 @@ export type SellerOrderStatus =
   | "DELIVERED"
   | "CANCELLED";
 
-const SELLER_STATUS_TRANSITIONS: Record<
-  SellerOrderStatus,
-  SellerOrderStatus[]
-> = {
+const SELLER_STATUS_TRANSITIONS: Record<string, SellerOrderStatus[]> = {
   PLACED: ["CONFIRMED", "CANCELLED"],
   CONFIRMED: ["SHIPPED", "CANCELLED"],
-  SHIPPED: ["DELIVERED"],
+  SHIPPED: [],
   DELIVERED: [],
   CANCELLED: [],
 };
@@ -201,7 +198,6 @@ export async function createOrder(buyerId: string, input: CreateOrderInput) {
 
   const now = new Date();
 
-  // Reserve the listing to prevent duplicate orders.
   const reservation = await listingsCollection.updateOne(
     {
       _id: listingId,
@@ -269,7 +265,6 @@ export async function createOrder(buyerId: string, input: CreateOrderInput) {
       ...order,
     };
   } catch (error) {
-    // Release reservation if order creation fails.
     await listingsCollection.updateOne(
       {
         _id: listingId,
@@ -322,6 +317,88 @@ export async function getMyOrders(
       totalPages: Math.ceil(total / limit),
     },
   };
+}
+
+/* -------------------------------------------------------
+   BUYER: MARK ORDER AS DELIVERED
+------------------------------------------------------- */
+
+export async function markOrderAsDelivered(buyerId: string, orderId: string) {
+  if (!ObjectId.isValid(orderId)) {
+    throw new OrderServiceError("Invalid order ID");
+  }
+
+  const db = getDB();
+  const ordersCollection = db.collection(COLLECTIONS.ORDERS);
+  const listingsCollection = db.collection(COLLECTIONS.LISTINGS);
+
+  const orderObjectId = new ObjectId(orderId);
+
+  const order = await ordersCollection.findOne({
+    _id: orderObjectId,
+    buyerId,
+  });
+
+  if (!order) {
+    throw new OrderServiceError("Order not found", 404);
+  }
+
+  if (order.status !== "SHIPPED") {
+    throw new OrderServiceError(
+      "Only shipped orders can be marked as delivered",
+      409,
+    );
+  }
+
+  const now = new Date();
+
+  const result = await ordersCollection.updateOne(
+    {
+      _id: orderObjectId,
+      buyerId,
+      status: "SHIPPED",
+    },
+    {
+      $set: {
+        status: "DELIVERED",
+        deliveredAt: now,
+        updatedAt: now,
+      },
+    },
+  );
+
+  if (result.matchedCount === 0) {
+    throw new OrderServiceError(
+      "This order has already been updated. Please refresh.",
+      409,
+    );
+  }
+
+  if (ObjectId.isValid(String(order.listingId))) {
+    await listingsCollection.updateOne(
+      {
+        _id: new ObjectId(String(order.listingId)),
+        availability: "RESERVED",
+      },
+      {
+        $set: {
+          availability: "SOLD",
+          updatedAt: now,
+        },
+      },
+    );
+  }
+
+  const updatedOrder = await ordersCollection.findOne({
+    _id: orderObjectId,
+    buyerId,
+  });
+
+  if (!updatedOrder) {
+    throw new OrderServiceError("Updated order could not be found", 404);
+  }
+
+  return mapOrder(updatedOrder);
 }
 
 /* -------------------------------------------------------
@@ -437,25 +514,26 @@ export async function updateSellerOrderStatus(
     .trim()
     .toUpperCase() as SellerOrderStatus;
 
+  // Seller can confirm, ship or cancel.
+  // Only the buyer can mark an order as delivered.
   const allowedStatuses: SellerOrderStatus[] = [
-    "PLACED",
     "CONFIRMED",
     "SHIPPED",
-    "DELIVERED",
     "CANCELLED",
   ];
 
   if (!allowedStatuses.includes(nextStatus)) {
-    throw new OrderServiceError("Invalid order status");
+    throw new OrderServiceError("Sellers cannot mark orders as delivered", 403);
   }
 
   const db = getDB();
   const ordersCollection = db.collection(COLLECTIONS.ORDERS);
   const listingsCollection = db.collection(COLLECTIONS.LISTINGS);
 
-  // The seller can only find an order that belongs to them.
+  const orderObjectId = new ObjectId(orderId);
+
   const order = await ordersCollection.findOne({
-    _id: new ObjectId(orderId),
+    _id: orderObjectId,
     sellerId,
   });
 
@@ -463,7 +541,7 @@ export async function updateSellerOrderStatus(
     throw new OrderServiceError("Order not found", 404);
   }
 
-  const currentStatus = String(order.status) as SellerOrderStatus;
+  const currentStatus = String(order.status);
   const allowedNextStatuses = SELLER_STATUS_TRANSITIONS[currentStatus] || [];
 
   if (!allowedNextStatuses.includes(nextStatus)) {
@@ -475,10 +553,9 @@ export async function updateSellerOrderStatus(
 
   const now = new Date();
 
-  // Conditional update prevents simultaneous conflicting status changes.
   const updateResult = await ordersCollection.updateOne(
     {
-      _id: new ObjectId(orderId),
+      _id: orderObjectId,
       sellerId,
       status: currentStatus,
     },
@@ -497,7 +574,6 @@ export async function updateSellerOrderStatus(
     );
   }
 
-  // Keep the listing reserved until the order is delivered or cancelled.
   if (nextStatus === "CANCELLED") {
     await listingsCollection.updateOne(
       {
@@ -514,24 +590,8 @@ export async function updateSellerOrderStatus(
     );
   }
 
-  if (nextStatus === "DELIVERED") {
-    await listingsCollection.updateOne(
-      {
-        _id: new ObjectId(String(order.listingId)),
-        sellerId,
-        availability: "RESERVED",
-      },
-      {
-        $set: {
-          availability: "SOLD",
-          updatedAt: now,
-        },
-      },
-    );
-  }
-
   const updatedOrder = await ordersCollection.findOne({
-    _id: new ObjectId(orderId),
+    _id: orderObjectId,
     sellerId,
   });
 

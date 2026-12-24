@@ -22,6 +22,7 @@ export function requireApprovedSeller(
   if (req.authUser.sellerStatus !== "APPROVED") {
     return res.status(403).json({
       success: false,
+      code: "SELLER_NOT_APPROVED",
       message:
         req.authUser.sellerStatus === "REJECTED"
           ? "Your seller application has been rejected"
@@ -30,5 +31,5 @@ export function requireApprovedSeller(
     });
   }
 
-  next();
+  return next();
 }

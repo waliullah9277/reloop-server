@@ -5,12 +5,25 @@ import { ObjectId } from "mongodb";
 import { getDB } from "../config/db.js";
 import { COLLECTIONS } from "../config/collections.js";
 
-const jwksUrl = process.env.AUTH_JWKS_URL;
-const issuer = process.env.AUTH_ISSUER;
-const audience = process.env.AUTH_AUDIENCE;
+/**
+ * Better Auth JWT configuration.
+ *
+ * AUTH_* variables can override these values.
+ * By default, Better Auth uses BETTER_AUTH_URL as issuer and audience.
+ */
+const authBaseUrl = process.env.BETTER_AUTH_URL?.replace(/\/+$/, "");
+
+const jwksUrl =
+  process.env.AUTH_JWKS_URL ||
+  (authBaseUrl ? `${authBaseUrl}/api/auth/jwks` : undefined);
+
+const issuer = process.env.AUTH_ISSUER || authBaseUrl;
+const audience = process.env.AUTH_AUDIENCE || authBaseUrl;
 
 if (!jwksUrl || !issuer || !audience) {
-  throw new Error("JWT environment variables are missing");
+  throw new Error(
+    "JWT configuration is missing. Set BETTER_AUTH_URL or the AUTH_JWKS_URL, AUTH_ISSUER and AUTH_AUDIENCE variables.",
+  );
 }
 
 const JWKS = createRemoteJWKSet(new URL(jwksUrl));
@@ -38,6 +51,50 @@ declare global {
   }
 }
 
+/**
+ * Normalize role values from MongoDB.
+ * Supports both lowercase and uppercase stored values.
+ */
+function normalizeRole(value: unknown): UserRole {
+  const role = String(value || "USER").toUpperCase();
+
+  if (role === "ADMIN" || role === "SELLER" || role === "USER") {
+    return role;
+  }
+
+  // Unknown roles never receive elevated permissions.
+  return "USER";
+}
+
+/**
+ * Resolve seller status from the current database record.
+ */
+function normalizeSellerStatus(value: unknown, role: UserRole): SellerStatus {
+  if (role !== "SELLER") {
+    return "NOT_APPLICABLE";
+  }
+
+  const status = String(value || "PENDING").toUpperCase();
+
+  if (status === "APPROVED") {
+    return "APPROVED";
+  }
+
+  if (status === "REJECTED") {
+    return "REJECTED";
+  }
+
+  return "PENDING";
+}
+
+/**
+ * Verify JWT and load the latest user account from MongoDB.
+ *
+ * Important:
+ * - JWT proves identity.
+ * - MongoDB provides the current role and seller status.
+ * - Client-side role values are never trusted.
+ */
 export async function requireAuth(
   req: Request,
   res: Response,
@@ -68,12 +125,7 @@ export async function requireAuth(
       algorithms: ["EdDSA"],
     });
 
-    const role = payload.role;
-
-    if (
-      typeof payload.sub !== "string" ||
-      (role !== "USER" && role !== "SELLER" && role !== "ADMIN")
-    ) {
+    if (typeof payload.sub !== "string" || !payload.sub.trim()) {
       return res.status(401).json({
         success: false,
         message: "Invalid token payload",
@@ -82,6 +134,12 @@ export async function requireAuth(
 
     const userId = payload.sub;
 
+    /**
+     * Better Auth MongoDB records may be found by:
+     * - id
+     * - string _id
+     * - ObjectId _id
+     */
     const userIdConditions: Record<string, unknown>[] = [
       { id: userId },
       { _id: userId },
@@ -115,22 +173,27 @@ export async function requireAuth(
       });
     }
 
-    let sellerStatus: SellerStatus = "NOT_APPLICABLE";
+    /**
+     * Always use the current database role.
+     * Do not trust the role claim from an old JWT.
+     */
+    const currentRole = normalizeRole(currentUser.role);
 
-    if (role === "SELLER") {
-      sellerStatus =
-        currentUser.sellerStatus === "APPROVED"
-          ? "APPROVED"
-          : currentUser.sellerStatus === "REJECTED"
-            ? "REJECTED"
-            : "PENDING";
-    }
+    const currentSellerStatus = normalizeSellerStatus(
+      currentUser.sellerStatus,
+      currentRole,
+    );
 
     req.authUser = {
       id: userId,
-      email: typeof payload.email === "string" ? payload.email : undefined,
-      role,
-      sellerStatus,
+      email:
+        typeof currentUser.email === "string"
+          ? currentUser.email
+          : typeof payload.email === "string"
+            ? payload.email
+            : undefined,
+      role: currentRole,
+      sellerStatus: currentSellerStatus,
     };
 
     return next();
@@ -144,6 +207,12 @@ export async function requireAuth(
   }
 }
 
+/**
+ * Role-based authorization.
+ *
+ * The role comes from the latest MongoDB user record,
+ * populated by requireAuth.
+ */
 export function authorizeRoles(...allowedRoles: UserRole[]) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.authUser) {

@@ -1,3 +1,4 @@
+
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -15,6 +16,7 @@ import sellerListingsRoutes from "./modules/seller/seller.listings.routes.js";
 import publicListingsRoutes from "./modules/listings/public.listings.routes.js";
 import ordersRoutes from "./modules/orders/orders.routes.js";
 import sellerOrdersRoutes from "./modules/orders/seller.orders.routes.js";
+import reviewsRoutes from "./modules/reviews/reviews.routes.js";
 
 const app = express();
 
@@ -30,7 +32,6 @@ app.use(
 app.use(express.json());
 app.use(morgan("dev"));
 
-// API health check
 app.get("/api/health", (_req, res) => {
   res.status(200).json({
     success: true,
@@ -39,40 +40,21 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// Authentication routes
 app.use("/api", authRoutes);
 
-// Admin dashboard routes
 app.use("/api/admin/dashboard", adminDashboardRoutes);
-
-// Admin seller application routes
 app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
-
-// Admin user management routes
 app.use("/api/admin/users", userManagementAdminRoutes);
-
-// Admin listing management routes
 app.use("/api/admin/listings", adminListingsRoutes);
 
-// Seller dashboard routes
 app.use("/api/seller/dashboard", sellerDashboardRoutes);
-
-// Admin category routes
 app.use("/api/admin/categories", adminCategoriesRoutes);
-
-// Public category routes
 app.use("/api/categories", publicCategoriesRoutes);
-
-// Seller listing routes
 app.use("/api/seller/listings", sellerListingsRoutes);
-
-// Seller order management routes
 app.use("/api/seller/orders", sellerOrdersRoutes);
 
-// Public marketplace listings
 app.use("/api/listings", publicListingsRoutes);
-
-// Buyer orders
 app.use("/api/orders", ordersRoutes);
+app.use("/api/reviews", reviewsRoutes);
 
 export default app;

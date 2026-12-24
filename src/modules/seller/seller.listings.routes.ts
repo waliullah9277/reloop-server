@@ -1,9 +1,7 @@
 import { Router } from "express";
 
-import {
-  requireAuth,
-  authorizeRoles,
-} from "../../middleware/auth.middleware.js";
+import { requireAuth } from "../../middleware/auth.middleware.js";
+import { requireApprovedSeller } from "../../middleware/role.middleware.js";
 
 import { uploadMultipleImages } from "../../middleware/upload.middleware.js";
 
@@ -16,7 +14,8 @@ import {
 
 const router = Router();
 
-router.use(requireAuth, authorizeRoles("SELLER"));
+// All seller listing APIs require an approved seller account.
+router.use(requireAuth, requireApprovedSeller);
 
 router.get("/", getSellerListingsController);
 

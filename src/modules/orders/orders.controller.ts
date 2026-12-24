@@ -6,6 +6,7 @@ import {
   getOrderById,
   getSellerOrders,
   updateSellerOrderStatus,
+  markOrderAsDelivered,
   OrderServiceError,
 } from "./orders.service.js";
 
@@ -31,9 +32,7 @@ function getOrderId(req: Request) {
     : req.params.orderId;
 }
 
-/* -------------------------------------------------------
-   BUYER: CREATE ORDER
-------------------------------------------------------- */
+/* BUYER: CREATE ORDER */
 
 export async function createOrderController(req: Request, res: Response) {
   try {
@@ -56,9 +55,7 @@ export async function createOrderController(req: Request, res: Response) {
   }
 }
 
-/* -------------------------------------------------------
-   BUYER: GET MY ORDERS
-------------------------------------------------------- */
+/* BUYER: GET MY ORDERS */
 
 export async function getMyOrdersController(req: Request, res: Response) {
   try {
@@ -85,9 +82,33 @@ export async function getMyOrdersController(req: Request, res: Response) {
   }
 }
 
-/* -------------------------------------------------------
-   BUYER / SELLER / ADMIN: GET ORDER DETAILS
-------------------------------------------------------- */
+/* BUYER: MARK AS DELIVERED */
+
+export async function markOrderAsDeliveredController(
+  req: Request,
+  res: Response,
+) {
+  try {
+    if (!req.authUser) {
+      return res.status(401).json({
+        success: false,
+        message: "Please login to update this order",
+      });
+    }
+
+    const order = await markOrderAsDelivered(req.authUser.id, getOrderId(req));
+
+    return res.status(200).json({
+      success: true,
+      message: "Order marked as delivered successfully",
+      data: order,
+    });
+  } catch (error) {
+    return handleOrderError(error, res, "Failed to mark order as delivered");
+  }
+}
+
+/* BUYER / SELLER / ADMIN: GET ORDER DETAILS */
 
 export async function getOrderByIdController(req: Request, res: Response) {
   try {
@@ -114,9 +135,7 @@ export async function getOrderByIdController(req: Request, res: Response) {
   }
 }
 
-/* -------------------------------------------------------
-   SELLER: GET MY ORDERS
-------------------------------------------------------- */
+/* SELLER: GET MY ORDERS */
 
 export async function getSellerOrdersController(req: Request, res: Response) {
   try {
@@ -144,9 +163,7 @@ export async function getSellerOrdersController(req: Request, res: Response) {
   }
 }
 
-/* -------------------------------------------------------
-   SELLER: UPDATE ORDER STATUS
-------------------------------------------------------- */
+/* SELLER: UPDATE ORDER STATUS */
 
 export async function updateSellerOrderStatusController(
   req: Request,
