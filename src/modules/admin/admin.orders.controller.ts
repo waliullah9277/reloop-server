@@ -7,6 +7,7 @@ import {
   getAdminOrdersSummary,
   getAdminPaymentById,
   getAdminPayments,
+  refundAdminPayment,
 } from "./admin.orders.service.js";
 
 function getErrorMessage(error: unknown) {
@@ -165,6 +166,56 @@ export async function getAdminPaymentByIdController(
     });
   } catch (error) {
     console.error("Get admin payment details error:", error);
+
+    return res.status(getErrorStatus(error)).json({
+      success: false,
+      message: getErrorMessage(error),
+    });
+  }
+}
+
+// ==========================================
+// ADMIN: REFUND PAYMENT
+// ==========================================
+
+export async function refundAdminPaymentController(
+  req: Request,
+  res: Response,
+) {
+  try {
+    if (!req.authUser) {
+      return res.status(401).json({
+        success: false,
+        message: "Admin authentication is required",
+      });
+    }
+
+    const paymentId = req.params.paymentId;
+
+    if (typeof paymentId !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid payment ID",
+      });
+    }
+
+    const payment = await refundAdminPayment(
+      paymentId,
+      req.authUser.id,
+      req.body?.reason,
+    );
+
+    const isRefunded = payment.status === "REFUNDED";
+
+    return res.status(200).json({
+      success: true,
+      message: isRefunded
+        ? "Payment refunded successfully"
+        : "Refund request submitted to Stripe",
+      data: payment,
+    });
+  } catch (error) {
+    console.error("Admin payment refund error:", error);
 
     return res.status(getErrorStatus(error)).json({
       success: false,

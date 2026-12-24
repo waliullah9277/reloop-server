@@ -11,6 +11,7 @@ import {
   getAdminOrdersSummaryController,
   getAdminPaymentByIdController,
   getAdminPaymentsController,
+  refundAdminPaymentController,
 } from "./admin.orders.controller.js";
 
 const router = Router();
@@ -23,6 +24,7 @@ router.get("/summary", getAdminOrdersSummaryController);
 
 router.get("/payments", getAdminPaymentsController);
 router.get("/payments/:paymentId", getAdminPaymentByIdController);
+router.patch("/payments/:paymentId/refund", refundAdminPaymentController);
 
 router.get("/", getAdminOrdersController);
 router.get("/:orderId", getAdminOrderByIdController);

@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import Stripe from "stripe";
 
 import { getDB } from "../../config/db.js";
 import { COLLECTIONS } from "../../config/collections.js";
@@ -16,6 +17,19 @@ export class AdminOrderServiceError extends Error {
   }
 }
 
+function getStripe() {
+  const secretKey = process.env.STRIPE_SECRET_KEY;
+
+  if (!secretKey) {
+    throw new AdminOrderServiceError(
+      "Stripe refund service is not configured",
+      500,
+    );
+  }
+
+  return new Stripe(secretKey);
+}
+
 type OrderStatusFilter =
   | "ALL"
   | "PLACED"
@@ -24,7 +38,14 @@ type OrderStatusFilter =
   | "DELIVERED"
   | "CANCELLED";
 
-type PaymentStatusFilter = "ALL" | "PENDING" | "PAID" | "FAILED";
+type PaymentStatusFilter =
+  | "ALL"
+  | "PENDING"
+  | "PAID"
+  | "FAILED"
+  | "REFUNDING"
+  | "REFUND_PENDING"
+  | "REFUNDED";
 
 function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -75,7 +96,15 @@ function normalizePaymentStatus(value: unknown): PaymentStatusFilter {
     .trim()
     .toUpperCase();
 
-  const allowed: PaymentStatusFilter[] = ["ALL", "PENDING", "PAID", "FAILED"];
+  const allowed: PaymentStatusFilter[] = [
+    "ALL",
+    "PENDING",
+    "PAID",
+    "FAILED",
+    "REFUNDING",
+    "REFUND_PENDING",
+    "REFUNDED",
+  ];
 
   if (!allowed.includes(status as PaymentStatusFilter)) {
     throw new AdminOrderServiceError("Invalid payment status filter");
@@ -130,6 +159,16 @@ function formatPayment(
     createdAt: source.createdAt || fallback.createdAt || null,
     paidAt: source.paidAt || fallback.paidAt || null,
     updatedAt: source.updatedAt || fallback.updatedAt || null,
+
+    refund: {
+      id: source.stripeRefundId || "",
+      status: String(source.refundStatus || "").toUpperCase(),
+      reason: source.refundReason || "",
+      amount: Number(source.refundAmount || 0),
+      currency:
+        source.refundCurrency || source.currency || fallback.currency || "BDT",
+      createdAt: source.refundedAt || source.refundRequestedAt || null,
+    },
   };
 }
 
@@ -226,6 +265,18 @@ function formatAdminPayment(payment: Record<string, any>) {
     createdAt: payment.createdAt || null,
     paidAt: payment.paidAt || null,
     updatedAt: payment.updatedAt || null,
+
+    stripeRefundId: payment.stripeRefundId || "",
+    refundStatus: String(payment.refundStatus || "").toUpperCase(),
+    refundReason: payment.refundReason || "",
+    refundAmount: Number(payment.refundAmount || 0),
+    refundCurrency: payment.refundCurrency || payment.currency || "BDT",
+    refundRequestedAt: payment.refundRequestedAt || null,
+    refundedAt: payment.refundedAt || null,
+
+    isRefundable:
+      String(payment.status || "").toUpperCase() === "PAID" &&
+      Boolean(payment.stripePaymentIntentId || payment.stripeCheckoutSessionId),
   };
 }
 
@@ -315,8 +366,6 @@ export async function getAdminOrders(params: {
       { stripeCheckoutSessionId: regex },
     ];
 
-    // Also search payment records because transaction IDs
-    // are stored in the payments collection.
     const matchingPayments = await paymentsCollection
       .find({
         $or: [
@@ -511,6 +560,276 @@ export async function getAdminPaymentById(paymentId: string) {
 }
 
 // ==========================================
+// ADMIN: ISSUE FULL STRIPE REFUND
+// ==========================================
+
+export async function refundAdminPayment(
+  paymentId: string,
+  adminId: string,
+  reasonValue: unknown,
+) {
+  if (!ObjectId.isValid(paymentId)) {
+    throw new AdminOrderServiceError("Invalid payment ID");
+  }
+
+  if (!adminId || !adminId.trim()) {
+    throw new AdminOrderServiceError("Admin authentication is required", 401);
+  }
+
+  const reason = typeof reasonValue === "string" ? reasonValue.trim() : "";
+
+  if (reason.length < 5 || reason.length > 500) {
+    throw new AdminOrderServiceError(
+      "Refund reason must be between 5 and 500 characters",
+      400,
+    );
+  }
+
+  const db = getDB();
+  const paymentsCollection = db.collection(COLLECTIONS.PAYMENTS);
+  const ordersCollection = db.collection(COLLECTIONS.ORDERS);
+  const objectId = new ObjectId(paymentId);
+
+  const payment = await paymentsCollection.findOne({ _id: objectId });
+
+  if (!payment) {
+    throw new AdminOrderServiceError("Payment not found", 404);
+  }
+
+  const currentStatus = String(payment.status || "").toUpperCase();
+
+  if (currentStatus === "REFUNDED") {
+    throw new AdminOrderServiceError(
+      "This payment has already been refunded",
+      409,
+    );
+  }
+
+  if (currentStatus === "REFUNDING" || currentStatus === "REFUND_PENDING") {
+    throw new AdminOrderServiceError(
+      "A refund is already being processed",
+      409,
+    );
+  }
+
+  if (currentStatus !== "PAID") {
+    throw new AdminOrderServiceError(
+      "Only successfully paid transactions can be refunded",
+      409,
+    );
+  }
+
+  const provider = String(
+    payment.provider || payment.method || "STRIPE",
+  ).toUpperCase();
+
+  if (provider !== "STRIPE") {
+    throw new AdminOrderServiceError(
+      "Refunds are currently supported only for Stripe payments",
+      409,
+    );
+  }
+
+  const stripe = getStripe();
+  let paymentIntentId = String(payment.stripePaymentIntentId || "");
+
+  if (!paymentIntentId && payment.stripeCheckoutSessionId) {
+    try {
+      const session = await stripe.checkout.sessions.retrieve(
+        String(payment.stripeCheckoutSessionId),
+        { expand: ["payment_intent"] },
+      );
+
+      if (typeof session.payment_intent === "string") {
+        paymentIntentId = session.payment_intent;
+      } else if (
+        session.payment_intent &&
+        typeof session.payment_intent === "object"
+      ) {
+        paymentIntentId = session.payment_intent.id;
+      }
+    } catch (error) {
+      throw new AdminOrderServiceError(
+        error instanceof Error
+          ? `Could not verify Stripe payment: ${error.message}`
+          : "Could not verify Stripe payment",
+        502,
+      );
+    }
+  }
+
+  if (!paymentIntentId) {
+    throw new AdminOrderServiceError(
+      "Stripe PaymentIntent was not found for this transaction",
+      409,
+    );
+  }
+
+  const requestedAt = new Date();
+
+  const claimResult = await paymentsCollection.updateOne(
+    {
+      _id: objectId,
+      status: "PAID",
+      refundStatus: {
+        $nin: ["PROCESSING", "PENDING", "SUCCEEDED"],
+      },
+    },
+    {
+      $set: {
+        status: "REFUNDING",
+        refundStatus: "PROCESSING",
+        refundReason: reason,
+        refundRequestedBy: adminId,
+        refundRequestedAt: requestedAt,
+        stripePaymentIntentId: paymentIntentId,
+        updatedAt: requestedAt,
+      },
+      $inc: { refundAttempt: 1 },
+      $unset: { refundError: "" },
+    },
+  );
+
+  if (claimResult.modifiedCount !== 1) {
+    const latest = await paymentsCollection.findOne({
+      _id: objectId,
+    });
+
+    const latestStatus = String(latest?.status || "").toUpperCase();
+
+    if (latestStatus === "REFUNDED") {
+      throw new AdminOrderServiceError(
+        "This payment has already been refunded",
+        409,
+      );
+    }
+
+    throw new AdminOrderServiceError(
+      "This payment is no longer eligible for a refund or another refund is processing",
+      409,
+    );
+  }
+
+  const claimedPayment = await paymentsCollection.findOne({
+    _id: objectId,
+  });
+
+  const attempt = Number(claimedPayment?.refundAttempt || 1);
+  const idempotencyKey = `reloop-admin-refund-${paymentId}-${attempt}`;
+
+  let stripeRefund: Stripe.Refund;
+
+  try {
+    stripeRefund = await stripe.refunds.create(
+      {
+        payment_intent: paymentIntentId,
+        reason: "requested_by_customer",
+        metadata: {
+          reloopPaymentId: paymentId,
+          reloopAdminId: adminId,
+          adminReason: reason.slice(0, 500),
+        },
+      },
+      { idempotencyKey },
+    );
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Stripe refund request failed";
+
+    await paymentsCollection.updateOne(
+      { _id: objectId, status: "REFUNDING" },
+      {
+        $set: {
+          status: "PAID",
+          refundStatus: "FAILED",
+          refundError: message.slice(0, 500),
+          refundFailedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        $unset: { refundProcessingAt: "" },
+      },
+    );
+
+    throw new AdminOrderServiceError(
+      `Stripe could not process the refund: ${message}`,
+      502,
+    );
+  }
+
+  const stripeRefundStatus = String(
+    stripeRefund.status || "pending",
+  ).toUpperCase();
+
+  const isSucceeded = stripeRefundStatus === "SUCCEEDED";
+
+  const isFailed =
+    stripeRefundStatus === "FAILED" || stripeRefundStatus === "CANCELED";
+
+  const nextPaymentStatus = isSucceeded
+    ? "REFUNDED"
+    : isFailed
+      ? "PAID"
+      : "REFUND_PENDING";
+
+  const completedAt = isSucceeded ? new Date() : null;
+  const updatedAt = new Date();
+
+  await paymentsCollection.updateOne(
+    { _id: objectId, status: "REFUNDING" },
+    {
+      $set: {
+        status: nextPaymentStatus,
+        refundStatus: stripeRefundStatus,
+        stripeRefundId: stripeRefund.id,
+        refundAmount: stripeRefund.amount / 100,
+        refundCurrency: String(
+          stripeRefund.currency || payment.currency || "bdt",
+        ).toUpperCase(),
+        refundReason: reason,
+        refundRequestedBy: adminId,
+        refundRequestedAt: requestedAt,
+        refundedAt: completedAt,
+        refundFailureReason: isFailed
+          ? "Stripe marked this refund as failed"
+          : null,
+        updatedAt,
+      },
+      $unset: {
+        refundError: "",
+        refundProcessingAt: "",
+      },
+    },
+  );
+
+  const orderId = ObjectId.isValid(String(payment.orderId || ""))
+    ? new ObjectId(String(payment.orderId))
+    : objectId;
+
+  await ordersCollection.updateOne(
+    { _id: orderId },
+    {
+      $set: {
+        paymentStatus: nextPaymentStatus,
+        updatedAt,
+      },
+    },
+  );
+
+  const updatedPayment = await paymentsCollection.findOne({
+    _id: objectId,
+  });
+
+  if (!updatedPayment) {
+    throw new AdminOrderServiceError(
+      "Refund was submitted but the updated payment record could not be loaded",
+      500,
+    );
+  }
+
+  return formatAdminPayment(updatedPayment);
+}
+
+// ==========================================
 // ADMIN: ORDER & PAYMENT SUMMARY
 // ==========================================
 
@@ -528,6 +847,8 @@ export async function getAdminOrdersSummary() {
     pendingPayments,
     paidPayments,
     failedPayments,
+    refundedPayments,
+    refundPendingPayments,
     revenueResult,
   ] = await Promise.all([
     ordersCollection.countDocuments({}),
@@ -552,6 +873,16 @@ export async function getAdminOrdersSummary() {
 
     paymentsCollection.countDocuments({
       status: "FAILED",
+    }),
+
+    paymentsCollection.countDocuments({
+      status: "REFUNDED",
+    }),
+
+    paymentsCollection.countDocuments({
+      status: {
+        $in: ["REFUNDING", "REFUND_PENDING"],
+      },
     }),
 
     paymentsCollection
@@ -585,6 +916,8 @@ export async function getAdminOrdersSummary() {
       pending: pendingPayments,
       paid: paidPayments,
       failed: failedPayments,
+      refunded: refundedPayments,
+      refundPending: refundPendingPayments,
     },
 
     revenue: Number(revenueResult[0]?.totalRevenue || 0),
