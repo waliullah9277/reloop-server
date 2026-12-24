@@ -12,6 +12,7 @@ import adminDashboardRoutes from "./modules/admin/admin.dashboard.routes.js";
 import adminListingsRoutes from "./modules/admin/admin.listings.routes.js";
 import adminOrdersRoutes from "./modules/admin/admin.orders.routes.js";
 import adminReviewsRoutes from "./modules/admin/admin.reviews.routes.js";
+import adminReportsRoutes from "./modules/admin/admin.reports.routes.js";
 
 import userManagementAdminRoutes from "./modules/userManagement/userManagement.admin.routes.js";
 
@@ -82,6 +83,7 @@ app.use("/api/admin/users", userManagementAdminRoutes);
 app.use("/api/admin/listings", adminListingsRoutes);
 app.use("/api/admin/orders", adminOrdersRoutes);
 app.use("/api/admin/reviews", adminReviewsRoutes);
+app.use("/api/admin/reports", adminReportsRoutes);
 app.use("/api/admin/categories", adminCategoriesRoutes);
 
 // ==========================================
