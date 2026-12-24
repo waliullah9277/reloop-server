@@ -1,5 +1,7 @@
 import type { Request, Response } from "express";
 
+import { notifyUserSafely } from "../notifications/notifications.events.js";
+
 import {
   getAdminListings,
   getAdminListingById,
@@ -40,9 +42,9 @@ function getErrorStatus(error: unknown) {
   return 500;
 }
 
-/* -------------------------------------------------------
-   GET ALL LISTINGS
-------------------------------------------------------- */
+// ==========================================
+// GET ALL LISTINGS
+// ==========================================
 
 export async function getAdminListingsController(req: Request, res: Response) {
   try {
@@ -69,9 +71,9 @@ export async function getAdminListingsController(req: Request, res: Response) {
   }
 }
 
-/* -------------------------------------------------------
-   GET SINGLE LISTING
-------------------------------------------------------- */
+// ==========================================
+// GET SINGLE LISTING
+// ==========================================
 
 export async function getAdminListingByIdController(
   req: Request,
@@ -102,9 +104,9 @@ export async function getAdminListingByIdController(
   }
 }
 
-/* -------------------------------------------------------
-   APPROVE OR REJECT LISTING
-------------------------------------------------------- */
+// ==========================================
+// APPROVE OR REJECT LISTING
+// ==========================================
 
 export async function updateAdminListingStatusController(
   req: Request,
@@ -148,6 +150,28 @@ export async function updateAdminListingStatusController(
       rejectionReason,
     );
 
+    const sellerId = String(listing.seller?.id || "");
+
+    await notifyUserSafely({
+      userId: sellerId,
+      type: status === "APPROVED" ? "LISTING_APPROVED" : "LISTING_REJECTED",
+
+      title:
+        status === "APPROVED"
+          ? "Your listing has been approved"
+          : "Your listing was not approved",
+
+      message:
+        status === "APPROVED"
+          ? `${listing.title} is approved and can appear in the marketplace.`
+          : `${listing.title} was rejected. ${listing.rejectionReason || "Please review the listing and update it."}`,
+
+      href: "/dashboard/seller/listings",
+      entityId: listingId,
+
+      eventKey: `listing-${listingId}-reviewed-${status.toLowerCase()}`,
+    });
+
     return res.status(200).json({
       success: true,
       message:
@@ -164,9 +188,9 @@ export async function updateAdminListingStatusController(
   }
 }
 
-/* -------------------------------------------------------
-   REMOVE LISTING BY ADMIN
-------------------------------------------------------- */
+// ==========================================
+// REMOVE LISTING BY ADMIN
+// ==========================================
 
 export async function removeAdminListingController(
   req: Request,
@@ -196,6 +220,16 @@ export async function removeAdminListingController(
       req.authUser.id,
       reason,
     );
+
+    await notifyUserSafely({
+      userId: String(listing.seller?.id || ""),
+      type: "LISTING_REMOVED",
+      title: "Your listing was removed",
+      message: `${listing.title} was removed from the marketplace. Reason: ${listing.removalReason || reason}`,
+      href: "/dashboard/seller/listings",
+      entityId: listingId,
+      eventKey: `listing-${listingId}-removed`,
+    });
 
     return res.status(200).json({
       success: true,

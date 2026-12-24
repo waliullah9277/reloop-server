@@ -3,6 +3,9 @@ import { ObjectId } from "mongodb";
 
 import { getDB } from "../../config/db.js";
 import { COLLECTIONS } from "../../config/collections.js";
+
+import { notifyUserSafely } from "../notifications/notifications.events.js";
+
 import {
   requireAuth,
   authorizeRoles,
@@ -15,9 +18,9 @@ const MAX_LIMIT = 50;
 
 type ApplicationStatus = "PENDING" | "APPROVED" | "REJECTED";
 
-/* -------------------------------------------------------
-   HELPERS
-------------------------------------------------------- */
+// ==========================================
+// HELPERS
+// ==========================================
 
 function buildUserIdQuery(userId: string | ObjectId) {
   const userIdString = userId.toString();
@@ -33,7 +36,9 @@ function buildUserIdQuery(userId: string | ObjectId) {
     });
   }
 
-  return { $or: conditions };
+  return {
+    $or: conditions,
+  };
 }
 
 function getUserIdentifiers(user: Record<string, any>) {
@@ -67,9 +72,9 @@ function formatDateValue(value: unknown) {
   return value instanceof Date || typeof value === "string" ? value : null;
 }
 
-/* -------------------------------------------------------
-   GET ALL SELLER ACCOUNTS
-------------------------------------------------------- */
+// ==========================================
+// GET ALL SELLER ACCOUNTS
+// ==========================================
 
 router.get(
   "/",
@@ -124,13 +129,17 @@ router.get(
         .find({
           $or: [{ role: "SELLER" }, { accountType: "SELLER" }],
         })
-        .sort({ createdAt: -1 })
+        .sort({
+          createdAt: -1,
+        })
         .toArray();
 
       // Get seller application documents.
       const applicationDocuments = await applicationsCollection
         .find({})
-        .sort({ createdAt: -1 })
+        .sort({
+          createdAt: -1,
+        })
         .toArray();
 
       // Match applications with seller accounts.
@@ -278,10 +287,10 @@ router.get(
   },
 );
 
-/* -------------------------------------------------------
-   VIEW PRIVATE NID DOCUMENT
-   Admin authentication is required.
-------------------------------------------------------- */
+// ==========================================
+// VIEW PRIVATE NID DOCUMENT
+// Admin authentication is required.
+// ==========================================
 
 router.get(
   "/:userId/document",
@@ -384,9 +393,9 @@ router.get(
   },
 );
 
-/* -------------------------------------------------------
-   APPROVE OR REJECT SELLER
-------------------------------------------------------- */
+// ==========================================
+// APPROVE OR REJECT SELLER
+// ==========================================
 
 router.patch(
   "/:userId/status",
@@ -459,6 +468,10 @@ router.patch(
 
       const now = new Date();
 
+      const previousStatus = String(
+        user.sellerStatus || application?.status || "",
+      ).toUpperCase();
+
       const userUpdate: Record<string, unknown> = {
         sellerStatus: status,
         updatedAt: now,
@@ -472,7 +485,9 @@ router.patch(
       }
 
       await usersCollection.updateOne(
-        { _id: user._id },
+        {
+          _id: user._id,
+        },
         {
           $set: userUpdate,
         },
@@ -480,7 +495,9 @@ router.patch(
 
       if (application) {
         await applicationsCollection.updateOne(
-          { _id: application._id },
+          {
+            _id: application._id,
+          },
           {
             $set: {
               status,
@@ -491,8 +508,40 @@ router.patch(
         );
       }
 
+      // Notify the applicant only when their status changes.
+      if (previousStatus !== status) {
+        await notifyUserSafely({
+          userId,
+
+          type:
+            status === "APPROVED"
+              ? "SELLER_APPLICATION_APPROVED"
+              : "SELLER_APPLICATION_REJECTED",
+
+          title:
+            status === "APPROVED"
+              ? "Your seller application was approved"
+              : "Your seller application was rejected",
+
+          message:
+            status === "APPROVED"
+              ? "Your seller account is approved. You can now access your Seller Dashboard and manage listings."
+              : "Your seller application was not approved. You can review your information and apply again from your Buyer Dashboard.",
+
+          href:
+            status === "APPROVED"
+              ? "/dashboard/seller"
+              : "/dashboard/buyer/become-seller",
+
+          entityId: application?._id?.toString() || userId,
+
+          eventKey: `seller-application-${userId}-${status.toLowerCase()}-${now.getTime()}`,
+        });
+      }
+
       return res.status(200).json({
         success: true,
+
         message:
           status === "APPROVED"
             ? "Seller account approved successfully"

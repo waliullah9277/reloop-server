@@ -1,10 +1,17 @@
 import type { Request, Response } from "express";
+
+import { notifyAdminsSafely } from "../notifications/notifications.events.js";
+
 import {
   createSellerListing,
   getSellerListings,
   updateSellerListing,
   deleteSellerListing,
 } from "./seller.listings.service.js";
+
+// ==========================================
+// SELLER: CREATE LISTING
+// ==========================================
 
 export async function createSellerListingController(
   req: Request,
@@ -75,6 +82,16 @@ export async function createSellerListingController(
       imageBuffers: imageFiles.map((file) => file.buffer),
     });
 
+    // Notify admins that a listing is waiting for moderation.
+    await notifyAdminsSafely({
+      type: "LISTING_SUBMITTED",
+      title: "New listing needs review",
+      message: `A new listing, ${listing.title}, has been submitted for approval.`,
+      href: "/dashboard/admin/listings",
+      entityId: listing.id,
+      eventKey: `listing-${listing.id}-submitted`,
+    });
+
     return res.status(201).json({
       success: true,
       message: "Listing created successfully and sent for approval",
@@ -116,6 +133,10 @@ export async function createSellerListingController(
   }
 }
 
+// ==========================================
+// SELLER: GET MY LISTINGS
+// ==========================================
+
 export async function getSellerListingsController(req: Request, res: Response) {
   try {
     if (!req.authUser) {
@@ -140,6 +161,7 @@ export async function getSellerListingsController(req: Request, res: Response) {
     }
 
     const page = Math.max(1, Number(req.query.page) || 1);
+
     const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
 
     const result = await getSellerListings(req.authUser.id, page, limit);
@@ -158,6 +180,10 @@ export async function getSellerListingsController(req: Request, res: Response) {
     });
   }
 }
+
+// ==========================================
+// SELLER: UPDATE LISTING
+// ==========================================
 
 export async function updateSellerListingController(
   req: Request,
@@ -232,6 +258,10 @@ export async function updateSellerListingController(
     });
   }
 }
+
+// ==========================================
+// SELLER: DELETE LISTING
+// ==========================================
 
 export async function deleteSellerListingController(
   req: Request,

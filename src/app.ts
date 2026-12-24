@@ -37,6 +37,8 @@ import listingReviewsRoutes from "./modules/reviews/listing-reviews.routes.js";
 import paymentsRoutes from "./modules/payments/payments.routes.js";
 import wishlistRoutes from "./modules/wishlist/wishlist.routes.js";
 
+import notificationsRoutes from "./modules/notifications/notifications.routes.js";
+
 import { stripeWebhookController } from "./modules/payments/payments.controller.js";
 
 const app = express();
@@ -74,6 +76,12 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.use("/api", authRoutes);
+
+// ==========================================
+// NOTIFICATION ROUTES
+// ==========================================
+
+app.use("/api/notifications", notificationsRoutes);
 
 // ==========================================
 // ADMIN ROUTES

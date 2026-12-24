@@ -4,6 +4,8 @@ import { ObjectId } from "mongodb";
 import { getDB } from "../../config/db.js";
 import { COLLECTIONS } from "../../config/collections.js";
 
+import { notifyAdminsSafely } from "../notifications/notifications.events.js";
+
 import {
   requireAuth,
   authorizeRoles,
@@ -13,9 +15,9 @@ const router = Router();
 
 router.use(requireAuth);
 
-/* -------------------------------------------------------
-   HELPERS
-------------------------------------------------------- */
+// ==========================================
+// HELPERS
+// ==========================================
 
 function getUserQuery(userId: string) {
   const conditions: Record<string, unknown>[] = [
@@ -29,7 +31,9 @@ function getUserQuery(userId: string) {
     });
   }
 
-  return { $or: conditions };
+  return {
+    $or: conditions,
+  };
 }
 
 function getUserIdentifiers(user: Record<string, any>) {
@@ -49,9 +53,9 @@ function getUserIdentifiers(user: Record<string, any>) {
   ];
 }
 
-/* -------------------------------------------------------
-   GET MY SELLER APPLICATION
-------------------------------------------------------- */
+// ==========================================
+// GET MY SELLER APPLICATION
+// ==========================================
 
 router.get(
   "/me",
@@ -117,9 +121,9 @@ router.get(
   },
 );
 
-/* -------------------------------------------------------
-   APPLY / REAPPLY TO BECOME A SELLER
-------------------------------------------------------- */
+// ==========================================
+// APPLY / REAPPLY TO BECOME A SELLER
+// ==========================================
 
 router.post(
   "/",
@@ -139,8 +143,7 @@ router.post(
         req.body.businessDescription || "",
       ).trim();
 
-      /* Validation */
-
+      // Validation
       if (businessName.length < 2 || businessName.length > 100) {
         return res.status(400).json({
           success: false,
@@ -221,7 +224,7 @@ router.post(
       };
 
       if (existingApplication) {
-        // Allow a previously rejected applicant to apply again.
+        // Allow previously rejected applicants to apply again.
         await applicationsCollection.updateOne(
           {
             _id: existingApplication._id,
@@ -237,7 +240,7 @@ router.post(
         });
       }
 
-      // The account becomes a pending seller.
+      // Account becomes a pending seller.
       // Seller features remain protected by approved-seller middleware.
       await usersCollection.updateOne(
         {
@@ -254,6 +257,16 @@ router.post(
           },
         },
       );
+
+      // Notify all admins about the new application.
+      await notifyAdminsSafely({
+        type: "SELLER_APPLICATION_SUBMITTED",
+        title: "New seller application",
+        message: `${businessName} has submitted a seller application for review.`,
+        href: "/dashboard/admin/seller-applications",
+        entityId: req.authUser.id,
+        eventKey: `seller-application-${req.authUser.id}-submitted-${now.getTime()}`,
+      });
 
       return res.status(201).json({
         success: true,
