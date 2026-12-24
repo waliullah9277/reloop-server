@@ -96,6 +96,7 @@ function mapPublicListing(listing: any, seller: any) {
     price: listing.price,
     currency: listing.currency || "BDT",
     condition: listing.condition,
+    availability: listing.availability || "AVAILABLE",
     location: listing.location,
     images: (listing.images || []).map((image: any) => ({
       id: image.id,
@@ -135,7 +136,11 @@ export async function getPublicListings(params: GetPublicListingsParams) {
 
   const query: Record<string, any> = {
     status: "APPROVED",
-    availability: { $nin: ["RESERVED", "SOLD"] },
+
+    // SOLD products remain visible.
+    // RESERVED products remain hidden from the public marketplace.
+    availability: { $ne: "RESERVED" },
+
     categoryId: { $in: activeCategoryIds },
   };
 
@@ -267,7 +272,10 @@ export async function getPublicListingById(listingId: string | string[]) {
   const listing = await db.collection(COLLECTIONS.LISTINGS).findOne({
     _id: new ObjectId(listingId),
     status: "APPROVED",
-    availability: { $nin: ["RESERVED", "SOLD"] },
+
+    // A sold listing can still be viewed.
+    // A reserved listing cannot be viewed publicly.
+    availability: { $ne: "RESERVED" },
   });
 
   if (!listing) {
