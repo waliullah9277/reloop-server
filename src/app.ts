@@ -11,6 +11,8 @@ import sellerApplicationRoutes from "./modules/sellerApplications/sellerApplicat
 import adminDashboardRoutes from "./modules/admin/admin.dashboard.routes.js";
 import adminListingsRoutes from "./modules/admin/admin.listings.routes.js";
 import adminOrdersRoutes from "./modules/admin/admin.orders.routes.js";
+import adminReviewsRoutes from "./modules/admin/admin.reviews.routes.js";
+
 import userManagementAdminRoutes from "./modules/userManagement/userManagement.admin.routes.js";
 
 import sellerDashboardRoutes from "./modules/seller/seller.dashboard.routes.js";
@@ -18,6 +20,7 @@ import sellerProfileRoutes from "./modules/seller/seller.profile.routes.js";
 
 import adminCategoriesRoutes from "./modules/categories/admin.categories.routes.js";
 import publicCategoriesRoutes from "./modules/categories/public.categories.routes.js";
+
 import sellerListingsRoutes from "./modules/seller/seller.listings.routes.js";
 import publicListingsRoutes from "./modules/listings/public.listings.routes.js";
 
@@ -78,6 +81,7 @@ app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
 app.use("/api/admin/users", userManagementAdminRoutes);
 app.use("/api/admin/listings", adminListingsRoutes);
 app.use("/api/admin/orders", adminOrdersRoutes);
+app.use("/api/admin/reviews", adminReviewsRoutes);
 app.use("/api/admin/categories", adminCategoriesRoutes);
 
 // ==========================================
