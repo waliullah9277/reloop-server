@@ -4,6 +4,7 @@ import helmet from "helmet";
 import morgan from "morgan";
 
 import authRoutes from "./modules/auth/auth.routes.js";
+import profileRoutes from "./modules/profile/profile.routes.js";
 
 import sellerApplicationAdminRoutes from "./modules/sellerApplications/sellerApplications.admin.routes.js";
 import sellerApplicationRoutes from "./modules/sellerApplications/sellerApplications.routes.js";
@@ -77,7 +78,17 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+// ==========================================
+// AUTH ROUTES
+// ==========================================
+
 app.use("/api", authRoutes);
+
+// ==========================================
+// PROFILE IMAGE ROUTES
+// ==========================================
+
+app.use("/api/profile", profileRoutes);
 
 // ==========================================
 // NOTIFICATION ROUTES
@@ -106,8 +117,7 @@ app.use("/api/admin/profile", adminProfileRoutes);
 app.use("/api/buyer/profile", buyerProfileRoutes);
 
 // ==========================================
-// BUYER TO SELLER APPLICATION
-// SELLER PROFILE
+// SELLER APPLICATION & PROFILE ROUTES
 // ==========================================
 
 app.use("/api/seller-applications", sellerApplicationRoutes);
