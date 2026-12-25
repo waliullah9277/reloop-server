@@ -1,5 +1,11 @@
-node_modules
-dist
+node_modules/
+dist/
+.next/
+coverage/
+
 .env
-.env.local
-.next
+.env.*
+!.env.example
+
+*.log
+.DS_Store
