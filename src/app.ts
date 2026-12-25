@@ -3,8 +3,9 @@ import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
 
+import { ensureDatabaseInitialized } from "./config/database-initialization.js";
+
 import authRoutes from "./modules/auth/auth.routes.js";
-import profileRoutes from "./modules/profile/profile.routes.js";
 
 import sellerApplicationAdminRoutes from "./modules/sellerApplications/sellerApplications.admin.routes.js";
 import sellerApplicationRoutes from "./modules/sellerApplications/sellerApplications.routes.js";
@@ -55,6 +56,28 @@ app.use(
   }),
 );
 
+/* -----------------------------------------------
+   DATABASE INITIALIZATION
+
+   Required for Vercel serverless execution.
+------------------------------------------------ */
+
+app.use(async (_req, res, next) => {
+  try {
+    await ensureDatabaseInitialized();
+    next();
+  } catch (error) {
+    console.error("Database initialization failed:", error);
+
+    if (!res.headersSent) {
+      res.status(503).json({
+        success: false,
+        message: "Service temporarily unavailable. Please try again later.",
+      });
+    }
+  }
+});
+
 /**
  * Stripe webhook must receive the raw request body.
  * Do not move this below express.json().
@@ -70,6 +93,10 @@ app.use(express.json());
 
 app.use(morgan("dev"));
 
+/* -----------------------------------------------
+   HEALTH CHECK
+------------------------------------------------ */
+
 app.get("/api/health", (_req, res) => {
   res.status(200).json({
     success: true,
@@ -78,27 +105,21 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// ==========================================
-// AUTH ROUTES
-// ==========================================
+/* -----------------------------------------------
+   AUTHENTICATION
+------------------------------------------------ */
 
 app.use("/api", authRoutes);
 
-// ==========================================
-// PROFILE IMAGE ROUTES
-// ==========================================
-
-app.use("/api/profile", profileRoutes);
-
-// ==========================================
-// NOTIFICATION ROUTES
-// ==========================================
+/* -----------------------------------------------
+   NOTIFICATIONS
+------------------------------------------------ */
 
 app.use("/api/notifications", notificationsRoutes);
 
-// ==========================================
-// ADMIN ROUTES
-// ==========================================
+/* -----------------------------------------------
+   ADMIN ROUTES
+------------------------------------------------ */
 
 app.use("/api/admin/dashboard", adminDashboardRoutes);
 app.use("/api/admin/seller-applications", sellerApplicationAdminRoutes);
@@ -110,47 +131,47 @@ app.use("/api/admin/reports", adminReportsRoutes);
 app.use("/api/admin/categories", adminCategoriesRoutes);
 app.use("/api/admin/profile", adminProfileRoutes);
 
-// ==========================================
-// BUYER ROUTES
-// ==========================================
+/* -----------------------------------------------
+   BUYER ROUTES
+------------------------------------------------ */
 
 app.use("/api/buyer/profile", buyerProfileRoutes);
 
-// ==========================================
-// SELLER APPLICATION & PROFILE ROUTES
-// ==========================================
+/* -----------------------------------------------
+   SELLER APPLICATION AND PROFILE
+------------------------------------------------ */
 
 app.use("/api/seller-applications", sellerApplicationRoutes);
 app.use("/api/seller/profile", sellerProfileRoutes);
 
-// ==========================================
-// SELLER ROUTES
-// ==========================================
+/* -----------------------------------------------
+   SELLER ROUTES
+------------------------------------------------ */
 
 app.use("/api/seller/dashboard", sellerDashboardRoutes);
 app.use("/api/seller/listings", sellerListingsRoutes);
 app.use("/api/seller/orders", sellerOrdersRoutes);
 
-// ==========================================
-// PUBLIC MARKETPLACE ROUTES
-// ==========================================
+/* -----------------------------------------------
+   PUBLIC MARKETPLACE ROUTES
+------------------------------------------------ */
 
 app.use("/api/categories", publicCategoriesRoutes);
 app.use("/api/listings", publicListingsRoutes);
 app.use("/api/listings", listingReviewsRoutes);
 
-// ==========================================
-// BUYER ORDER & REVIEW ROUTES
-// ==========================================
+/* -----------------------------------------------
+   BUYER ORDER AND REVIEW ROUTES
+------------------------------------------------ */
 
 app.use("/api/orders", ordersRoutes);
 app.use("/api/reviews", reviewsRoutes);
 app.use("/api/sellers", sellerReviewsRoutes);
 app.use("/api/wishlist", wishlistRoutes);
 
-// ==========================================
-// STRIPE CHECKOUT ROUTES
-// ==========================================
+/* -----------------------------------------------
+   PAYMENT ROUTES
+------------------------------------------------ */
 
 app.use("/api/payments", paymentsRoutes);
 

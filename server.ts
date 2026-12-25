@@ -1,22 +1,21 @@
 import "dotenv/config";
 
 import app from "./src/app.js";
-import { connectDB } from "./src/config/db.js";
-import { initializeIndexes } from "./src/config/indexes.js";
+import { ensureDatabaseInitialized } from "./src/config/database-initialization.js";
 
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT || 5000);
+const HOST = "0.0.0.0";
 
 async function startServer() {
   try {
-    // Connect MongoDB
-    await connectDB();
+    if (!Number.isInteger(PORT) || PORT <= 0 || PORT > 65535) {
+      throw new Error(`Invalid server port: ${process.env.PORT}`);
+    }
 
-    // Initialize database indexes
-    await initializeIndexes();
+    await ensureDatabaseInitialized();
 
-    // Start Express server
-    app.listen(PORT, () => {
-      console.log(`ReLoop API running on port ${PORT}`);
+    app.listen(PORT, HOST, () => {
+      console.log(`ReLoop API running at http://${HOST}:${PORT}`);
     });
   } catch (error) {
     console.error("Server startup failed:", error);
@@ -24,4 +23,4 @@ async function startServer() {
   }
 }
 
-startServer();
+void startServer();

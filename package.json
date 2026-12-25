@@ -1,7 +1,7 @@
 {
   "name": "reloop-server",
   "version": "1.0.0",
-  "description": "",
+  "description": "ReLoop Community Buy & Sell Marketplace API",
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch server.ts",
@@ -11,7 +11,7 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "dependencies": {
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
