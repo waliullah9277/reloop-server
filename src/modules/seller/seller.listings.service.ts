@@ -37,6 +37,54 @@ function generateListingSlug(title: string, id: ObjectId): string {
   return `${baseSlug || "listing"}-${id.toString()}`;
 }
 
+/**
+ * Listing references are stored as strings in current order/payment
+ * documents. ObjectId is included as well to protect legacy records
+ * that may have stored the reference as an ObjectId.
+ */
+function getListingReferenceValues(listingId: string) {
+  const values: Array<string | ObjectId> = [listingId];
+
+  if (ObjectId.isValid(listingId)) {
+    values.push(new ObjectId(listingId));
+  }
+
+  return values;
+}
+
+/**
+ * Check every collection that may contain historical listing references.
+ * A listing with related history is archived instead of hard-deleted.
+ */
+async function getListingHistory(listingId: string) {
+  const db = getDB();
+
+  const listingReference = {
+    $in: getListingReferenceValues(listingId),
+  };
+
+  const [order, payment, review] = await Promise.all([
+    db.collection(COLLECTIONS.ORDERS).findOne({
+      listingId: listingReference,
+    }),
+
+    db.collection(COLLECTIONS.PAYMENTS).findOne({
+      listingId: listingReference,
+    }),
+
+    db.collection(COLLECTIONS.REVIEWS).findOne({
+      listingId: listingReference,
+    }),
+  ]);
+
+  return {
+    hasOrders: Boolean(order),
+    hasPayments: Boolean(payment),
+    hasReviews: Boolean(review),
+    hasHistory: Boolean(order || payment || review),
+  };
+}
+
 async function uploadListingImages(imageBuffers: Buffer[]) {
   const uploadedImages = await Promise.all(
     imageBuffers.map(async (imageBuffer, index) => {
@@ -62,6 +110,10 @@ async function uploadListingImages(imageBuffers: Buffer[]) {
 
   return uploadedImages;
 }
+
+// ==========================================
+// CREATE SELLER LISTING
+// ==========================================
 
 export async function createSellerListing(
   sellerId: string,
@@ -123,11 +175,7 @@ export async function createSellerListing(
   const images = await uploadListingImages(input.imageBuffers);
 
   const now = new Date();
-
-  // Generate a unique MongoDB ObjectId first.
   const listingId = new ObjectId();
-
-  // Every listing gets a unique slug, even if titles are identical.
   const slug = generateListingSlug(title, listingId);
 
   const listing = {
@@ -165,6 +213,10 @@ export async function createSellerListing(
   };
 }
 
+// ==========================================
+// GET SELLER LISTINGS
+// ==========================================
+
 export async function getSellerListings(
   sellerId: string,
   page = 1,
@@ -176,7 +228,12 @@ export async function getSellerListings(
   const safeLimit = Math.min(50, Math.max(1, limit));
   const skip = (safePage - 1) * safeLimit;
 
-  const query = { sellerId };
+  // Archived listings remain in MongoDB for historical records,
+  // but are hidden from the seller's active listing screen.
+  const query = {
+    sellerId,
+    isRemoved: { $ne: true },
+  };
 
   const [listings, total] = await Promise.all([
     db
@@ -201,12 +258,15 @@ export async function getSellerListings(
     currency: listing.currency || "BDT",
     condition: listing.condition,
     location: listing.location,
+
     images: (listing.images || []).map((image: any) => ({
       id: image.id,
       url: image.url,
       displayUrl: image.displayUrl,
     })),
+
     status: listing.availability === "SOLD" ? "SOLD" : listing.status,
+
     rejectionReason: listing.rejectionReason || "",
     views: listing.views || 0,
     createdAt: listing.createdAt,
@@ -223,6 +283,10 @@ export async function getSellerListings(
     },
   };
 }
+
+// ==========================================
+// UPDATE SELLER LISTING
+// ==========================================
 
 export type UpdateSellerListingInput = {
   title: string;
@@ -267,9 +331,10 @@ export async function updateSellerListing(
   const db = getDB();
 
   const listingsCollection = db.collection(COLLECTIONS.LISTINGS);
+  const listingObjectId = new ObjectId(listingId);
 
   const existingListing = await listingsCollection.findOne({
-    _id: new ObjectId(listingId),
+    _id: listingObjectId,
     sellerId,
   });
 
@@ -277,11 +342,31 @@ export async function updateSellerListing(
     throw new Error("Listing not found or unauthorized");
   }
 
+  if (existingListing.isRemoved === true) {
+    throw new Error("Removed listings cannot be edited");
+  }
+
+  // Never edit during an active checkout.
+  if (existingListing.availability === "RESERVED") {
+    throw new Error(
+      "This listing is currently reserved during checkout and cannot be edited",
+    );
+  }
+
   if (
     existingListing.status === "SOLD" ||
     existingListing.availability === "SOLD"
   ) {
     throw new Error("Sold listings cannot be edited");
+  }
+
+  // Keep all listing history unchanged.
+  const listingHistory = await getListingHistory(listingId);
+
+  if (listingHistory.hasHistory) {
+    throw new Error(
+      "This listing has order, payment or review history and cannot be edited. Create a new listing to preserve historical records",
+    );
   }
 
   const category = await db.collection(COLLECTIONS.CATEGORIES).findOne({
@@ -333,17 +418,20 @@ export async function updateSellerListing(
   }
 
   const finalImages = [...keptImages, ...uploadedImages];
-
   const now = new Date();
 
-  // Repair old listings that may not have a slug.
   const slug =
-    existingListing.slug || generateListingSlug(title, new ObjectId(listingId));
+    existingListing.slug || generateListingSlug(title, listingObjectId);
 
-  await listingsCollection.updateOne(
+  // Conditional update prevents a checkout reservation or removal
+  // happening during image upload from being overwritten.
+  const updateResult = await listingsCollection.updateOne(
     {
-      _id: new ObjectId(listingId),
+      _id: listingObjectId,
       sellerId,
+      isRemoved: { $ne: true },
+      availability: { $nin: ["RESERVED", "SOLD"] },
+      status: { $ne: "SOLD" },
     },
     {
       $set: {
@@ -363,6 +451,12 @@ export async function updateSellerListing(
     },
   );
 
+  if (updateResult.matchedCount === 0) {
+    throw new Error(
+      "This listing changed or became reserved while you were editing. Refresh and try again",
+    );
+  }
+
   return {
     id: listingId,
     title,
@@ -374,17 +468,23 @@ export async function updateSellerListing(
     currency: existingListing.currency || "BDT",
     condition: input.condition,
     location,
+
     images: finalImages.map((image) => ({
       id: image.id,
       url: image.url,
       displayUrl: image.displayUrl,
     })),
+
     status: "PENDING",
     rejectionReason: "",
     views: existingListing.views || 0,
     updatedAt: now,
   };
 }
+
+// ==========================================
+// DELETE / ARCHIVE SELLER LISTING
+// ==========================================
 
 export async function deleteSellerListing(sellerId: string, listingId: string) {
   if (!ObjectId.isValid(listingId)) {
@@ -393,14 +493,106 @@ export async function deleteSellerListing(sellerId: string, listingId: string) {
 
   const db = getDB();
 
-  const result = await db.collection(COLLECTIONS.LISTINGS).deleteOne({
-    _id: new ObjectId(listingId),
+  const listingsCollection = db.collection(COLLECTIONS.LISTINGS);
+  const listingObjectId = new ObjectId(listingId);
+
+  const existingListing = await listingsCollection.findOne({
+    _id: listingObjectId,
     sellerId,
   });
 
-  if (result.deletedCount === 0) {
+  if (!existingListing) {
     throw new Error("Listing not found or unauthorized");
   }
 
-  return true;
+  if (existingListing.isRemoved === true) {
+    throw new Error("This listing has already been removed");
+  }
+
+  // A live checkout must finish, fail or expire first.
+  if (existingListing.availability === "RESERVED") {
+    throw new Error(
+      "This listing has an active checkout reservation. Please wait until checkout is completed or expires before removing it",
+    );
+  }
+
+  const history = await getListingHistory(listingId);
+  const now = new Date();
+
+  if (history.hasHistory) {
+    // Preserve the listing document for historical order/payment/review
+    // references. Mark it as removed and make it unavailable for sale.
+    const archiveResult = await listingsCollection.updateOne(
+      {
+        _id: listingObjectId,
+        sellerId,
+        isRemoved: { $ne: true },
+        availability: { $ne: "RESERVED" },
+      },
+      {
+        $set: {
+          isRemoved: true,
+
+          // Preserve the original moderation status for audit.
+          statusBeforeRemoval: existingListing.status || "PENDING",
+
+          // Rejected status prevents the old listing from being purchased
+          // through the existing checkout/order status filters.
+          status: "REJECTED",
+
+          removalReason: "Removed by seller; historical records preserved",
+
+          removedBy: sellerId,
+          removedAt: now,
+          updatedAt: now,
+        },
+      },
+    );
+
+    if (archiveResult.modifiedCount === 0) {
+      throw new Error(
+        "This listing could not be removed because its state changed. Refresh and try again",
+      );
+    }
+
+    return {
+      mode: "ARCHIVED" as const,
+      historicalRecordsPreserved: true,
+    };
+  }
+
+  // Permanently delete only when no order, payment or review references exist.
+  // This reservation guard prevents a checkout racing with deletion.
+  const deleteResult = await listingsCollection.deleteOne({
+    _id: listingObjectId,
+    sellerId,
+    isRemoved: { $ne: true },
+    availability: { $ne: "RESERVED" },
+  });
+
+  if (deleteResult.deletedCount === 0) {
+    const latestListing = await listingsCollection.findOne({
+      _id: listingObjectId,
+      sellerId,
+    });
+
+    if (!latestListing) {
+      throw new Error("Listing not found or unauthorized");
+    }
+
+    if (latestListing.availability === "RESERVED") {
+      throw new Error(
+        "This listing has an active checkout reservation and cannot be removed yet",
+      );
+    }
+
+    throw new Error(
+      "This listing changed while being removed. Refresh and try again",
+    );
+  }
+
+  return {
+    mode: "DELETED" as const,
+    historicalRecordsPreserved: true,
+  };
 }

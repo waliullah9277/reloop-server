@@ -9,6 +9,48 @@ import {
   deleteSellerListing,
 } from "./seller.listings.service.js";
 
+function getListingMutationStatus(message: string): number {
+  const normalized = message.toLowerCase();
+
+  if (normalized.includes("not found") || normalized.includes("unauthorized")) {
+    return 404;
+  }
+
+  if (normalized === "invalid listing id") {
+    return 400;
+  }
+
+  if (
+    normalized.includes("removed listing") ||
+    normalized.includes("reserved") ||
+    normalized.includes("sold") ||
+    normalized.includes("history") ||
+    normalized.includes("already been removed") ||
+    normalized.includes("already removed") ||
+    normalized.includes("changed while") ||
+    normalized.includes("changed or became")
+  ) {
+    return 409;
+  }
+
+  const validationMessages = [
+    "all required fields must be provided",
+    "invalid category",
+    "price must be greater than zero",
+    "invalid product condition",
+    "at least one product image is required",
+    "you can upload a maximum of 5 images",
+    "selected category is not available",
+    "invalid image selection",
+  ];
+
+  if (validationMessages.some((item) => normalized.includes(item))) {
+    return 400;
+  }
+
+  return 500;
+}
+
 // ==========================================
 // SELLER: CREATE LISTING
 // ==========================================
@@ -82,7 +124,7 @@ export async function createSellerListingController(
       imageBuffers: imageFiles.map((file) => file.buffer),
     });
 
-    // Notify admins that a listing is waiting for moderation.
+    // Notify admins that a listing needs moderation.
     await notifyAdminsSafely({
       type: "LISTING_SUBMITTED",
       title: "New listing needs review",
@@ -197,6 +239,13 @@ export async function updateSellerListingController(
       });
     }
 
+    if (req.authUser.role !== "SELLER") {
+      return res.status(403).json({
+        success: false,
+        message: "Only sellers can update their listings",
+      });
+    }
+
     if (req.authUser.sellerStatus !== "APPROVED") {
       return res.status(403).json({
         success: false,
@@ -243,18 +292,25 @@ export async function updateSellerListingController(
 
     return res.status(200).json({
       success: true,
-      message: "Listing updated successfully",
+      message: "Listing updated successfully and sent for approval",
       data: updatedListing,
     });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to update listing";
 
-    const statusCode = message.includes("not found") ? 404 : 400;
+    const statusCode = getListingMutationStatus(message);
+
+    if (statusCode === 500) {
+      console.error("Update seller listing error:", error);
+    }
 
     return res.status(statusCode).json({
       success: false,
-      message,
+      message:
+        statusCode === 500
+          ? "Failed to update listing. Please try again."
+          : message,
     });
   }
 }
@@ -275,6 +331,13 @@ export async function deleteSellerListingController(
       });
     }
 
+    if (req.authUser.role !== "SELLER") {
+      return res.status(403).json({
+        success: false,
+        message: "Only sellers can remove their listings",
+      });
+    }
+
     if (req.authUser.sellerStatus !== "APPROVED") {
       return res.status(403).json({
         success: false,
@@ -282,28 +345,37 @@ export async function deleteSellerListingController(
       });
     }
 
-    await deleteSellerListing(req.authUser.id, String(req.params.id));
+    const result = await deleteSellerListing(
+      req.authUser.id,
+      String(req.params.id),
+    );
+
+    const message =
+      result.mode === "ARCHIVED"
+        ? "Listing removed from your active listings. Historical orders, payments and reviews have been preserved."
+        : "Listing deleted successfully";
 
     return res.status(200).json({
       success: true,
-      message: "Listing deleted successfully",
+      message,
+      data: result,
     });
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "Failed to delete listing";
+      error instanceof Error ? error.message : "Failed to remove listing";
 
-    if (message === "Invalid listing ID" || message.includes("not found")) {
-      return res.status(404).json({
-        success: false,
-        message,
-      });
+    const statusCode = getListingMutationStatus(message);
+
+    if (statusCode === 500) {
+      console.error("Delete seller listing error:", error);
     }
 
-    console.error("Delete seller listing error:", error);
-
-    return res.status(500).json({
+    return res.status(statusCode).json({
       success: false,
-      message: "Failed to delete listing",
+      message:
+        statusCode === 500
+          ? "Failed to remove listing. Please try again."
+          : message,
     });
   }
 }
